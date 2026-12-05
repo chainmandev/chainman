@@ -1,0 +1,28 @@
+{
+  "name": "@chainman/npm-verify",
+  "version": "1.0.0",
+  "packageManager": "pnpm@11.27.0",
+  "description": "Verify npm packages with Chainman release approval and provenance",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chainmandev/chainman.git",
+    "directory": "nix/npm-verify"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "bin": {
+    "chainman-verify": "./src/cli.mjs"
+  },
+  "files": ["src", "openpgp", "openpgp.wasm", "LICENSE", "LICENSE-Sequoia.txt", "NOTICE", "README.md"],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@sigstore/core": "4.0.2",
+    "pacote": "22.0.2",
+    "tar": "8.1.3"
+  }
+}

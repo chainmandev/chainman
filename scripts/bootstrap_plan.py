@@ -51,6 +51,7 @@ INTERNAL = {
     "chainman-update",
     "attest",
     "npm-publish",
+    "release-approval",
     "deps-check",
     "clean",
     "cache-prune",

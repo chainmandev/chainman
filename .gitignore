@@ -2,6 +2,7 @@
 /cancellation-diagnostic/
 /dist/
 /nix/attest/dist/
+/nix/npm-verify/openpgp.wasm
 examples/javascript/packages/*/dist/
 **/__pycache__/
 *.pyc

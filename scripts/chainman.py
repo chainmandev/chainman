@@ -111,6 +111,8 @@ def profile(
             "format-text",
             "format-rust",
             "attest",
+            "attest-signed",
+            "release-sign",
         }:
             raise ValueError(f"Profile {name!r} is not declared")
         raw = {"runtime_profile": "core" if name == "default" else name}
@@ -576,7 +578,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "Commands: exec [--profile NAME] -- COMMAND ..., shell [--profile NAME], "
             "run TASK ..., preflight TASK ..., setup [GROUP ...], setup-status, config validate, explain TASK or --profile NAME, "
             "config show --json, explain TASK, version, doctor, "
-            "attest create MANIFEST, attest verify MANIFEST --run ID, npm-publish MANIFEST --run ID. "
+            "attest create MANIFEST, attest verify MANIFEST --run ID, npm-publish MANIFEST --run ID, "
+            "release-approval sign PLAN, release-approval verify [--signer FINGERPRINT]. "
             "Use just chainman recipe NAME for project recipe bindings. "
             "Services and verified updates require a Nix execution mode."
         ),
@@ -711,7 +714,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             import parallelism
 
             parallelism.announce(os.environ, run_resources(cfg))
-        if args.action in {"attest", "npm-publish"}:
+        if args.action in {"attest", "npm-publish", "release-approval"}:
             import attestation
 
             return attestation.run(root, args.action, rest)

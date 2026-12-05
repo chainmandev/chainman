@@ -91,6 +91,29 @@ class AttestationDeliveryTests(unittest.TestCase):
             self.assertEqual(launch.call_count, 4)
         self.assertTrue(all(not path.exists() for path in transported))
 
+    def test_publisher_approval_uses_signer_only_for_local_signing(self):
+        with (
+            patch.object(
+                chainman,
+                "configuration",
+                return_value={"attest": {**self.policy, "publisher_signing": True}},
+            ),
+            patch.object(
+                chainman, "execute", return_value=subprocess.CompletedProcess([], 0)
+            ) as launch,
+            patch.object(attestation.tc, "environment", return_value={}),
+            patch.dict(attestation.os.environ, {"CHAINMAN_MODE": "host-nix"}),
+        ):
+            for action, args, profile in (
+                ("attest", ["create", "manifest.json"], "attest-signed"),
+                ("npm-publish", ["manifest.json", "--run", "123"], "attest-signed"),
+                ("release-approval", ["verify"], "attest-signed"),
+                ("release-approval", ["sign", "manifest.json"], "release-sign"),
+            ):
+                with self.subTest(action=action, args=args):
+                    self.assertEqual(attestation.run(self.root, action, args), 0)
+                    self.assertEqual(launch.call_args.args[:2], (self.root, profile))
+
     def test_consumer_profile_cannot_replace_private_helper(self):
         with (
             patch.object(

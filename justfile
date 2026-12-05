@@ -44,6 +44,34 @@ type-check:
 module name action="verify":
     @./scripts/enter.sh core python3 scripts/toolchain.py module "$@"
 
+npm-verify-prepare:
+    mkdir -p .cache
+    nix --extra-experimental-features 'nix-command flakes' build --out-link .cache/npm-verify-payload --print-out-paths path:./nix#npm-verify-payload
+
+npm-verify-pack:
+    mkdir -p .cache
+    nix --extra-experimental-features 'nix-command flakes' build --out-link .cache/npm-verify --print-out-paths path:./nix#npm-verify
+
+release-approval-test:
+    #!/bin/sh
+    set -eu
+    fixture=$(mktemp -d)
+    trap 'rm -rf "$fixture"' EXIT
+    nix --extra-experimental-features 'nix-command flakes' build --out-link "$fixture/openpgp" path:./nix#release-openpgp
+    nix --extra-experimental-features 'nix-command flakes' build --out-link "$fixture/sq" path:./nix#release-sq
+    nix --extra-experimental-features 'nix-command flakes' build --out-link "$fixture/packed" path:./nix#npm-verify
+    cp -r nix/npm-verify/src nix/npm-verify/test "$fixture"
+    cp nix/npm-verify/package.json nix/npm-verify/pnpm-lock.yaml nix/npm-verify/pnpm-workspace.yaml "$fixture"
+    cp "$fixture/openpgp/lib/openpgp.wasm" "$fixture/openpgp.wasm"
+    export CHAINMAN_TEST_SQ="$fixture/sq/bin/sq"
+    export CHAINMAN_TEST_OPENPGP="$fixture/openpgp/bin/chainman-release-openpgp"
+    set -- "$fixture/packed"/*.tgz
+    test "$#" -eq 1 && test -f "$1"
+    export CHAINMAN_TEST_VERIFIER_TARBALL="$1"
+    export CHAINMAN_TEST_VERIFIER_PAYLOAD="$fixture/packed/payload"
+    ./scripts/enter.sh javascript sh -eu -c 'cd "$1"; pnpm install --frozen-lockfile --ignore-scripts; node --test test/*.test.mjs' sh "$fixture"
+    ./scripts/enter.sh core python3 -B -m unittest discover -s tests -p test_release_approval.py
+
 deps-update *args:
     @./scripts/enter.sh core python3 -I -B scripts/isolated.py source_workflow.py deps-update "$@"
 

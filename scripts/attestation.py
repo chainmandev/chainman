@@ -1,16 +1,17 @@
 """Enter the optional, pinned attestation runtime with an explicit provider policy."""
 
-from collections.abc import Mapping, Sequence
 import json
-from pathlib import Path
+import os
 import re
 import sys
 import tempfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 
-from adapter_data import Table, table
-from attestation_model import policy as decode_policy
 import chainman
 import toolchain as tc
+from adapter_data import Table, table
+from attestation_model import policy as decode_policy
 
 
 def policy(cfg: Mapping[str, object]) -> Table:
@@ -26,7 +27,7 @@ def policy(cfg: Mapping[str, object]) -> Table:
         "artifact_name",
         "tag",
     }
-    unknown = set(declared) - fields
+    unknown = set(declared) - fields - {"publisher_signing"}
     if unknown:
         raise ValueError(
             "Unknown attestation policy fields: " + ", ".join(sorted(unknown))
@@ -40,11 +41,21 @@ def policy(cfg: Mapping[str, object]) -> Table:
     result = dict(declared)
     result["requiredJobs"] = result.pop("required_jobs")
     result["artifactName"] = result.pop("artifact_name")
+    if "publisher_signing" in result:
+        result["publisherSigning"] = result.pop("publisher_signing")
     return decode_policy(result).encode()
 
 
 def arguments(action: str, rest: Sequence[str]) -> list[str]:
     argv = list(rest)
+    if action == "release-approval":
+        if len(argv) == 2 and argv[0] == "sign":
+            return [action, *argv]
+        if argv == ["verify"] or len(argv) == 3 and argv[:2] == ["verify", "--signer"]:
+            return [action, *argv]
+        raise ValueError(
+            "Use release-approval sign PLAN or release-approval verify [--signer FINGERPRINT]"
+        )
     if action == "attest":
         if not argv or argv[0] not in {"create", "verify"}:
             raise ValueError(
@@ -69,17 +80,29 @@ def arguments(action: str, rest: Sequence[str]) -> list[str]:
 def run(root: Path, action: str, rest: Sequence[str]) -> int:
     argv = arguments(action, rest)
     cfg = chainman.configuration(root)
-    if "attest" in table(cfg.get("profiles", {}), "Profiles"):
-        raise ValueError(
-            "The attest profile is reserved for Chainman's pinned helper runtime"
-        )
     selected = policy(cfg)
+    profile = "attest"
+    if action == "release-approval":
+        profile = "release-sign" if argv[1] == "sign" else "attest-signed"
+    elif selected.get("publisherSigning"):
+        profile = "attest-signed"
+    if profile in table(cfg.get("profiles", {}), "Profiles"):
+        raise ValueError(
+            f"The {profile} profile is reserved for Chainman's pinned helper runtime"
+        )
     if action == "npm-publish" and selected.get("tag") != "next":
         raise ValueError("npm-publish requires an explicit attest.tag = 'next' policy")
-    manifest_index = 2 if action == "attest" else 1
-    relative = argv[manifest_index]
-    tc.regular_input(root, relative)
-    argv[manifest_index] = str(tc.contained(root, relative))
+    if action != "release-approval":
+        manifest_index = 2 if action == "attest" else 1
+        relative = argv[manifest_index]
+        tc.regular_input(root, relative)
+        argv[manifest_index] = str(tc.contained(root, relative))
+    elif argv[1] == "sign":
+        if os.environ.get("CHAINMAN_MODE", "host-nix") != "host-nix":
+            raise ValueError(
+                "Release signing requires host Nix to use the operator's local keystore"
+            )
+        tc.regular_input(root, argv[2])
     # This private file transports validated configuration to the isolated entry.
     # It is created inside the current execution mode, including container mode.
     with tempfile.TemporaryDirectory(prefix="chainman-attest-policy-") as temporary:
@@ -92,7 +115,7 @@ def run(root: Path, action: str, rest: Sequence[str]) -> int:
         env.pop("CHAINMAN_ACTIVE_PROFILE", None)
         return chainman.execute(
             root,
-            "attest",
+            profile,
             [
                 sys.executable,
                 "-I",

@@ -92,6 +92,8 @@
           );
           inherit (javascriptTools pkgs) nodejs pnpm;
           attest = import ./attest.nix { inherit pkgs nodejs pnpm; };
+          releaseOpenpgp = import ./release-openpgp.nix { inherit pkgs nodejs; };
+          releaseSq = import ./release-sq.nix { inherit pkgs nixpkgs; };
           prettier = pkgs.prettier.override { inherit nodejs; };
           # Flutter's Linux wrapper references aapt even for non-Android commands.
           # Its aapt2 binary remains x86_64-only; this only enables those commands on ARM.
@@ -196,6 +198,15 @@
               '';
             };
           shell = shellWith pkgs.mkShell base;
+          attestEnvironment = ''
+            export CHAINMAN_ATTEST_ADAPTER=${attest}/bin/chainman-attest-adapter
+            export CHAINMAN_ATTEST_NPM=${attest}/bin/chainman-attest-npm
+            export CHAINMAN_ATTEST_GH=${pkgs.gh}/bin/gh
+            export CHAINMAN_ATTEST_CURL=${pkgs.curl}/bin/curl
+          '';
+          openpgpEnvironment = ''
+            export CHAINMAN_RELEASE_OPENPGP=${releaseOpenpgp}/bin/chainman-release-openpgp
+          '';
         in
         {
           # Consumer entry needs the runtime, not Chainman's source formatters or
@@ -218,12 +229,16 @@
           trust = shellWith pkgs.mkShellNoCC updateBase "trust" [ nodejs pnpm uv pkgs.openssl ] "";
           default = shell "core" [ ] "";
           javascript = shell "javascript" [ nodejs pnpm prettier ] "";
-          attest = shellWith pkgs.mkShellNoCC runtimeBase "attest" [ attest ] ''
-            export CHAINMAN_ATTEST_ADAPTER=${attest}/bin/chainman-attest-adapter
-            export CHAINMAN_ATTEST_NPM=${attest}/bin/chainman-attest-npm
-            export CHAINMAN_ATTEST_GH=${pkgs.gh}/bin/gh
-            export CHAINMAN_ATTEST_CURL=${pkgs.curl}/bin/curl
-          '';
+          attest = shellWith pkgs.mkShellNoCC runtimeBase "attest" [ attest ] attestEnvironment;
+          attest-signed = shellWith pkgs.mkShellNoCC runtimeBase "attest-signed" [ attest ] (
+            attestEnvironment + openpgpEnvironment
+          );
+          release-sign = shellWith pkgs.mkShellNoCC runtimeBase "release-sign" [ ] (
+            openpgpEnvironment
+            + ''
+              export CHAINMAN_RELEASE_SQ=${releaseSq}/bin/sq
+            ''
+          );
           rust = shell "rust" [
             pkgs.rustc
             pkgs.cargo
@@ -277,6 +292,16 @@
       );
       packages = each (
         pkgs:
+        let
+          releaseOpenpgp = import ./release-openpgp.nix {
+            inherit pkgs;
+            inherit (javascriptTools pkgs) nodejs;
+          };
+          verifier = import ./npm-verify.nix {
+            inherit pkgs releaseOpenpgp;
+            inherit (javascriptTools pkgs) nodejs;
+          };
+        in
         {
           just = pkgs.just;
           bash = pkgs.bashInteractive;
@@ -284,6 +309,10 @@
             inherit pkgs;
             inherit (javascriptTools pkgs) nodejs pnpm;
           };
+          release-openpgp = releaseOpenpgp;
+          npm-verify = verifier.tarball;
+          npm-verify-payload = verifier.payload;
+          release-sq = import ./release-sq.nix { inherit pkgs nixpkgs; };
           audit-rust = pkgs.cargo-deny;
           audit-go = pkgs.govulncheck;
           # pip-api launches Python separately, without inheriting sys.path.

@@ -20,6 +20,7 @@ from attestation_model import (
     contained_file,
     load_manifest,
 )
+from release_approval import gate as check_publisher_approval
 
 PREDICATE_TYPE = "https://slsa.dev/provenance/v1"
 BUILD_TYPE = "https://actions.github.io/buildtypes/workflow/v1"
@@ -162,6 +163,7 @@ def verify_manifest(
 ) -> VerifiedManifest:
     client = Github(policy) if github is None else github
     loaded = load_manifest(path)
+    check_publisher_approval(loaded, policy)
     identity = client.run(run_id)
     if loaded.manifest.source_commit != identity.source_commit:
         raise ValueError("Local manifest differs from qualified source commit")
@@ -224,6 +226,7 @@ def create_attestations(
 ) -> None:
     identity = environment_identity(policy)
     loaded = load_manifest(path)
+    check_publisher_approval(loaded, policy)
     if requested_run_id is not None and requested_run_id != identity.run_id:
         raise ValueError("Requested run differs from the signing environment")
     if loaded.manifest.source_commit != identity.source_commit:

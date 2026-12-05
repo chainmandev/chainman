@@ -1,10 +1,10 @@
 """Validated policy, manifest and local artifact snapshots."""
 
-from dataclasses import dataclass
 import os
-from pathlib import Path
 import re
 import stat
+from dataclasses import dataclass
+from pathlib import Path
 
 from adapter_data import array
 from attestation_common import keys, object_value, parse, sha512, string
@@ -19,6 +19,7 @@ class Policy:
     required_jobs: tuple[str, ...]
     artifact_name: str
     tag: str | None = None
+    publisher_signing: bool = False
 
     def encode(self) -> dict[str, object]:
         result: dict[str, object] = {
@@ -31,6 +32,8 @@ class Policy:
         }
         if self.tag is not None:
             result["tag"] = self.tag
+        if self.publisher_signing:
+            result["publisherSigning"] = True
         return result
 
 
@@ -46,6 +49,7 @@ def policy(value: object) -> Policy:
             "requiredJobs",
             "artifactName",
             "tag",
+            "publisherSigning",
         ],
     )
     if data.get("provider") != "github-actions":
@@ -54,6 +58,9 @@ def policy(value: object) -> Policy:
         )
     if "tag" in data and data["tag"] != "next":
         raise ValueError("Initially npm publication supports only the next tag")
+    publisher_signing = data.get("publisherSigning", False)
+    if not isinstance(publisher_signing, bool):
+        raise ValueError("publisher_signing must be a boolean")
     repository = string(data.get("repository"))
     workflow = string(data.get("workflow"))
     ref = string(data.get("ref"))
@@ -95,6 +102,7 @@ def policy(value: object) -> Policy:
         jobs,
         artifact_name,
         "next" if "tag" in data else None,
+        publisher_signing,
     )
 
 

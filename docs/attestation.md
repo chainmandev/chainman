@@ -84,3 +84,54 @@ command can reconcile a partial upload. npm authentication remains local.
 Project Actions results, this input manifest, and standard bundles are sufficient;
 there is no additional release receipt or bundle index. An npm dry run does not
 exercise upload or prove public-registry provenance acceptance.
+
+## Publisher approval before packaging
+
+Projects can set `publisher_signing = true` in `[attest]` to require a
+maintainer signature in addition to workflow provenance. Commit a single
+ASCII-armored OpenPGP v6 public certificate at `release-signing.asc`. Use a
+project release key and make its signing key available in the local Sequoia
+keystore when preparing a release. The supported OpenPGP v6 signatures include
+Sequoia's hybrid `mldsa65-ed25519` suite. Verification rejects MD5, SHA-1, and
+RIPEMD-160.
+
+Stage the candidate files, including generated release files. Prepare the
+exact package payload directories before producing archives, including
+resolved dependency versions, the package manifest and executable modes.
+Supply a JSON plan containing one `{"directory":"path/to/payload"}` entry per
+payload. Directories and the plan are relative to the project root.
+
+```sh
+CHAINMAN_MODE=host-nix just chainman release-approval sign .verification/pack-plan.json
+```
+
+The command selects the staged certificate's primary fingerprint in the local
+keystore, signs a versioned inventory, and verifies the result. Commit
+`release-approval.pgp` with the candidate and keep it outside the npm payload.
+The SHA-512 source inventory covers sorted raw Git paths, Git modes and blob
+digests, including the public certificate. The inventory excludes the
+approval itself. The signature also covers each exact npm package subject and
+the package paths, executable bits and SHA-512 file digests prepared before
+packing.
+
+Set `CHAINMAN_RELEASE_SIGNER_FINGERPRINT` independently of the candidate in the
+release workflow and publisher environment. Verify the committed approval
+before packaging and run the existing publish commands afterwards.
+
+```sh
+just chainman release-approval verify --signer "$CHAINMAN_RELEASE_SIGNER_FINGERPRINT"
+```
+
+Both `attest create` and `npm-publish` require the approved commit and complete
+archive inventory to match when publisher signing is enabled. PR and
+development builds can run their normal checks before enrolling a signing
+key. Release qualification and upload require real approval.
+
+The consumer CLI in `nix/npm-verify` validates the npm registry signature,
+Sigstore attestations, publisher signature and tarball contents. It fetches
+the approval and publisher certificate from the source revision in verified
+provenance. Its optional `--signer` flag enforces a known primary fingerprint.
+Without the flag it prints the certificate and signing key that verified.
+To prepare a release of the verifier, use `just npm-verify-prepare`, copy the
+contents of `.cache/npm-verify-payload` into a project-local payload directory,
+and sign that payload. Use `just npm-verify-pack` to pack the same files.
