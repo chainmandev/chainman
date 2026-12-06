@@ -248,11 +248,15 @@ def check_approval(
     return statement, verified
 
 
-def sign(root: Path, policy: Policy, plan_path: str) -> None:
+def sign(
+    root: Path, policy: Policy, plan_path: str, *, expected_tree: str | None = None
+) -> None:
     if os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
         raise ValueError("Publisher signing requires a local operator")
     plan = records(parse(contained_file(root, plan_path)))
     tree = git("-C", str(root), "write-tree").decode("ascii").strip()
+    if expected_tree is not None and expected_tree != tree:
+        raise ValueError("Staged source changed while preparing the package payload")
     certificate = git_file(root, tree, CERTIFICATE, MAX_CERTIFICATE)
     primary = fingerprint(
         string(pgp("certificate", certificate).get("primaryFingerprint"))

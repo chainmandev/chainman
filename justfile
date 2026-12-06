@@ -52,6 +52,15 @@ npm-verify-pack:
     mkdir -p .cache
     nix --extra-experimental-features 'nix-command flakes' build --out-link .cache/npm-verify --print-out-paths path:./nix#npm-verify
 
+npm-verify-sign:
+    @./scripts/enter.sh release-sign python3 -I -B scripts/isolated.py npm_verify_release.py sign
+
+npm-verify-attest:
+    @./scripts/enter.sh attest-signed python3 -I -B scripts/isolated.py npm_verify_release.py attest
+
+npm-verify-publish run:
+    @./scripts/enter.sh attest-signed python3 -I -B scripts/isolated.py npm_verify_release.py publish "$1"
+
 release-approval-test:
     #!/bin/sh
     set -eu
@@ -61,7 +70,7 @@ release-approval-test:
     nix --extra-experimental-features 'nix-command flakes' build --out-link "$fixture/sq" path:./nix#release-sq
     nix --extra-experimental-features 'nix-command flakes' build --out-link "$fixture/packed" path:./nix#npm-verify
     cp -r nix/npm-verify/src nix/npm-verify/test "$fixture"
-    cp nix/npm-verify/package.json nix/npm-verify/pnpm-lock.yaml nix/npm-verify/pnpm-workspace.yaml "$fixture"
+    cp nix/npm-verify/package.json nix/npm-verify/npm-shrinkwrap.json "$fixture"
     cp "$fixture/openpgp/lib/openpgp.wasm" "$fixture/openpgp.wasm"
     export CHAINMAN_TEST_SQ="$fixture/sq/bin/sq"
     export CHAINMAN_TEST_OPENPGP="$fixture/openpgp/bin/chainman-release-openpgp"
@@ -69,7 +78,7 @@ release-approval-test:
     test "$#" -eq 1 && test -f "$1"
     export CHAINMAN_TEST_VERIFIER_TARBALL="$1"
     export CHAINMAN_TEST_VERIFIER_PAYLOAD="$fixture/packed/payload"
-    ./scripts/enter.sh javascript sh -eu -c 'cd "$1"; pnpm install --frozen-lockfile --ignore-scripts; node --test test/*.test.mjs' sh "$fixture"
+    ./scripts/enter.sh javascript sh -eu -c 'cd "$1"; npm ci --ignore-scripts --no-audit --no-fund; node --test test/*.test.mjs' sh "$fixture"
     ./scripts/enter.sh core python3 -B -m unittest discover -s tests -p test_release_approval.py
 
 deps-update *args:

@@ -1,0 +1,50 @@
+name: Qualify and attest npm verifier
+on:
+  push:
+    branches: [master]
+    paths: [release-approval.pgp]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: npm-verifier-release-${{ github.ref }}
+jobs:
+  qualify:
+    name: Qualify npm verifier
+    if: github.repository == 'chainmandev/chainman' && github.ref == 'refs/heads/master' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@630ae543ea3a38a9a4166f03376c02c50f408342 # v31.11.0
+      - run: nix --extra-experimental-features 'nix-command flakes' run path:./nix#just -- release-approval-test
+        env:
+          CHAINMAN_TEST_PUBLIC_NPM: '1'
+  attest:
+    name: Attest npm verifier
+    needs: qualify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      CHAINMAN_RELEASE_SIGNER_FINGERPRINT: ${{ vars.CHAINMAN_RELEASE_SIGNER_FINGERPRINT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@630ae543ea3a38a9a4166f03376c02c50f408342 # v31.11.0
+      - run: nix --extra-experimental-features 'nix-command flakes' run path:./nix#just -- npm-verify-attest
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: npm-verifier-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .cache/npm-verifier-ci/*.sigstore.json
+          include-hidden-files: true
+          retention-days: 30
+          if-no-files-found: error

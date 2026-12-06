@@ -1,8 +1,10 @@
-import { createHash } from "node:crypto";
-import { ASN1Obj, X509Certificate } from "@sigstore/core";
-import pacote from "pacote";
+import { createHash, createPublicKey, verify as verifySignature } from "node:crypto";
+import { ASN1Obj, RFC3161Timestamp, X509Certificate } from "@sigstore/core";
+import { initTUF } from "@sigstore/tuf";
+import { verify as verifyBundle } from "sigstore";
 import { entries } from "tar";
 import { openpgp } from "./openpgp.mjs";
+import { fetchSource } from "./source.mjs";
 
 const npmOrigin = "https://registry.npmjs.org";
 const provenanceType = "https://slsa.dev/provenance/v1";
@@ -10,6 +12,7 @@ const publishType = "https://github.com/npm/attestation/tree/main/specs/publish/
 const builderType = "https://actions.github.io/buildtypes/workflow/v1";
 const maxArchive = 256 * 1024 * 1024;
 const maxExpanded = 1024 * 1024 * 1024;
+const maxMetadata = 16 * 1024 * 1024;
 const fullFingerprint = /^[a-fA-F0-9]{64}$/;
 
 export function exactPackage(spec) {
@@ -51,6 +54,30 @@ function attestationStatement(bundle) {
   return JSON.parse(Buffer.from(envelope.payload, "base64").toString("utf8"));
 }
 
+function verificationKey(bundle) {
+  const material = bundle?.verificationMaterial;
+  const fields = ["publicKey", "certificate", "x509CertificateChain"].filter((key) => Object.hasOwn(material ?? {}, key));
+  if (fields.length !== 1 || bundle.messageSignature || bundle.dsseEnvelope?.signatures?.length !== 1) {
+    throw new Error("Ambiguous attestation verification material");
+  }
+  return fields[0];
+}
+
+function verifiedTimestamp(bundle) {
+  // Sigstore verifies inclusion promises and timestamp authority responses.
+  // A log index or inclusion proof alone does not authenticate integratedTime.
+  const material = bundle.verificationMaterial;
+  const times = [
+    ...(material.tlogEntries ?? []).filter((entry) => entry.inclusionPromise).map((entry) => Number(entry.integratedTime)),
+    ...(material.timestampVerificationData?.rfc3161Timestamps ?? []).map(({ signedTimestamp }) =>
+      Math.floor(RFC3161Timestamp.parse(Buffer.from(signedTimestamp, "base64")).signingTime.getTime() / 1000)),
+  ];
+  if (!times.length || times.some((time) => !Number.isSafeInteger(time) || time <= 0 || time > Date.now() / 1000)) {
+    throw new Error("Attestation has no valid authenticated timestamp");
+  }
+  return Math.min(...times);
+}
+
 export function sourceIdentity(bundle, expectedSubject, digest) {
   const statement = attestationStatement(bundle);
   const subject = statement.subject?.[0];
@@ -80,8 +107,10 @@ export function sourceIdentity(bundle, expectedSubject, digest) {
   ) {
     throw new Error("Provenance does not match a direct GitHub workflow for this package");
   }
+  const kind = verificationKey(bundle);
   const material = bundle.verificationMaterial;
-  const rawCertificate = (material?.certificate ?? material?.x509CertificateChain?.certificates?.[0])?.rawBytes;
+  const rawCertificate = (kind === "certificate" ? material.certificate :
+    material.x509CertificateChain?.certificates?.[0])?.rawBytes;
   if (!rawCertificate) throw new Error("Provenance is missing its verified signing certificate");
   const certificate = X509Certificate.parse(Buffer.from(rawCertificate, "base64"));
   for (const [oid, expected] of [
@@ -96,36 +125,87 @@ export function sourceIdentity(bundle, expectedSubject, digest) {
   return { repository, revision, workflow: workflow.path, ref: workflow.ref };
 }
 
-async function registryEvidence(spec) {
-  const { keys } = JSON.parse(await download(`${npmOrigin}/-/npm/v1/keys`, npmOrigin, 1024 * 1024));
-  const registryKeys = keys.map((key) => ({
-    ...key,
-    pemkey: `-----BEGIN PUBLIC KEY-----\n${key.key}\n-----END PUBLIC KEY-----`,
-  }));
-  const manifest = await pacote.manifest(spec, {
-    registry: `${npmOrigin}/`,
-    verifySignatures: true,
-    verifyAttestations: true,
-    "//registry.npmjs.org/:_keys": registryKeys,
-  });
-  if (!manifest._signatures?.length || !Array.isArray(manifest._attestationBundles)) {
-    throw new Error("Missing verified npm registry signature or attestations");
+async function loadNpmKeys() {
+  const tuf = await initTUF({ timeout: 30_000, retry: 1 });
+  return JSON.parse(await tuf.getTarget("registry.npmjs.org/keys.json")).keys;
+}
+
+function authorizedKeys(keys, usage, keyId) {
+  if (typeof keyId !== "string" || !keyId) throw new Error("Missing npm signing key ID");
+  const matching = keys.filter((key) => key.keyId === keyId && key.keyUsage === usage);
+  if (matching.length !== 1) throw new Error(`Expected one authorized npm key for ${usage}`);
+  const { publicKey } = matching[0];
+  if (publicKey.keyDetails !== "PKIX_ECDSA_P256_SHA_256") throw new Error("Unexpected npm signing key type");
+  const key = createPublicKey({ key: Buffer.from(publicKey.rawBytes, "base64"), format: "der", type: "spki" });
+  if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+    throw new Error("Unexpected npm signing key algorithm");
   }
-  const provenance = manifest._attestationBundles.filter((entry) => entry.predicateType === provenanceType);
-  if (
-    provenance.length !== 1 ||
-    !manifest._attestationBundles.some((entry) =>
-      entry.predicateType === publishType && entry.bundle?.dsseEnvelope?.signatures?.[0]?.keyid &&
-      attestationStatement(entry.bundle).predicateType === publishType)
-  ) {
-    throw new Error("Expected one verified GitHub provenance bundle and an npm publish attestation");
+  return { key, validFor: publicKey.validFor };
+}
+
+function checkKeyTime({ validFor }, timestamp) {
+  const start = Date.parse(validFor?.start) / 1000;
+  const end = validFor?.end === undefined ? Infinity : Date.parse(validFor.end) / 1000;
+  if (!(start <= timestamp && timestamp < end)) throw new Error("npm signing key was outside its validity window");
+}
+
+export async function registryEvidence(spec, {
+  read = download, getKeys = loadNpmKeys, checkBundle = verifyBundle,
+} = {}) {
+  const selected = exactPackage(spec);
+  const url = `${npmOrigin}/${encodeURIComponent(selected.name)}/${encodeURIComponent(selected.version)}`;
+  const manifest = JSON.parse(await read(url, npmOrigin, maxMetadata));
+  if (manifest.name !== selected.name || manifest.version !== selected.version) {
+    throw new Error("Registry returned the wrong package version");
   }
-  const bytes = await download(manifest.dist.tarball, npmOrigin, maxArchive);
-  const hash = createHash("sha512").update(bytes);
-  if (`sha512-${hash.copy().digest("base64")}` !== manifest.dist.integrity) {
+  const dist = manifest.dist;
+  const integrity = /^sha512-([A-Za-z0-9+/]{86}==)$/.exec(dist?.integrity);
+  if (!integrity || !Array.isArray(dist.signatures) || !dist.signatures.length || !dist.attestations?.url) {
+    throw new Error("Missing npm SHA-512 integrity, registry signature or attestations");
+  }
+  const digest = Buffer.from(integrity[1], "base64").toString("hex");
+  const [{ attestations }, keys] = await Promise.all([
+    read(dist.attestations.url, npmOrigin, maxMetadata).then((data) => JSON.parse(data)),
+    getKeys(),
+  ]);
+  if (!Array.isArray(attestations) || !Array.isArray(keys)) throw new Error("Invalid npm attestation or key records");
+  const select = (type) => {
+    const matching = attestations.filter((entry) => entry.predicateType === type);
+    if (matching.length !== 1) throw new Error(`Expected one npm attestation of type ${type}`);
+    return matching[0].bundle;
+  };
+  const publish = select(publishType);
+  const provenance = select(provenanceType);
+  const statement = attestationStatement(publish);
+  const keyId = publish.dsseEnvelope?.signatures?.[0]?.keyid;
+  if (verificationKey(publish) !== "publicKey" || publish.verificationMaterial.publicKey?.hint !== keyId ||
+      statement.predicateType !== publishType || statement.subject?.length !== 1 ||
+      statement.subject[0].name !== selected.subject || statement.subject[0].digest?.sha512 !== digest ||
+      statement.predicate?.name !== selected.name || statement.predicate?.version !== selected.version ||
+      statement.predicate?.registry?.replace(/\/$/, "") !== npmOrigin) {
+    throw new Error("Publish attestation does not identify this npm package, registry and signing key");
+  }
+  if (verificationKey(provenance) === "publicKey") throw new Error("GitHub provenance requires a verified certificate");
+  const publishKey = authorizedKeys(keys, "npm:attestations", keyId);
+  const pem = publishKey.key.export({ format: "pem", type: "spki" });
+  await checkBundle(publish, { keySelector: (hint) => hint === keyId ? pem : undefined });
+  const publishTime = verifiedTimestamp(publish);
+  checkKeyTime(publishKey, publishTime);
+  for (const signature of dist.signatures) {
+    const registry = authorizedKeys(keys, "npm:signatures", signature.keyid);
+    checkKeyTime(registry, publishTime);
+    if (!verifySignature("sha256", Buffer.from(`${spec}:${dist.integrity}`), registry.key, Buffer.from(signature.sig, "base64"))) {
+      throw new Error("Invalid npm registry signature");
+    }
+  }
+  await checkBundle(provenance);
+  const releaseTime = verifiedTimestamp(provenance);
+  if (releaseTime > publishTime) throw new Error("GitHub provenance postdates npm publication");
+  const bytes = await read(dist.tarball, npmOrigin, maxArchive);
+  if (`sha512-${createHash("sha512").update(bytes).digest("base64")}` !== dist.integrity) {
     throw new Error("Downloaded archive does not match npm SHA-512 integrity");
   }
-  return { bytes, digest: hash.digest("hex"), bundle: provenance[0].bundle, manifest };
+  return { bytes, digest, provenance, releaseTime };
 }
 
 function containedName(path) {
@@ -181,36 +261,25 @@ export async function verifyPayload(bytes, expected) {
   if (files.size) throw new Error("Archive is missing signed package files");
 }
 
-const fetchApproval = ({ repository, revision }, path, limit) =>
-  download(`https://raw.githubusercontent.com/${repository}/${revision}/${path}`,
-    "https://raw.githubusercontent.com", limit);
-
 export async function verify(spec, signer, {
-  getEvidence = registryEvidence, getApproval = fetchApproval,
-  provenanceIdentity = sourceIdentity, verifyOpenPGP = openpgp,
+  getEvidence = registryEvidence, getSource = fetchSource, identifySource = sourceIdentity,
 } = {}) {
   const selected = exactPackage(spec);
   if (signer !== undefined && !fullFingerprint.test(signer)) {
     throw new Error("Expected a full OpenPGP v6 primary fingerprint");
   }
-  const { bytes, digest, bundle, manifest } = await getEvidence(spec);
-  if (manifest.name !== selected.name || manifest.version !== selected.version) {
-    throw new Error("Registry returned the wrong package version");
-  }
-  const source = provenanceIdentity(bundle, selected.subject, digest);
-  const [certificate, approval] = await Promise.all([
-    getApproval(source, "release-signing.asc", 1024 * 1024),
-    getApproval(source, "release-approval.pgp", 16 * 1024 * 1024),
-  ]);
-  const resolved = verifyOpenPGP("verify", certificate, approval);
+  const { bytes, digest, provenance, releaseTime } = await getEvidence(spec);
+  const source = identifySource(provenance, selected.subject, digest);
+  const { certificate, approval, sourceSha512 } = await getSource(source);
+  const resolved = openpgp("verify", certificate, approval, releaseTime);
   if (signer !== undefined && resolved.primaryFingerprint !== signer.toUpperCase()) {
     throw new Error("Publisher certificate does not match expected fingerprint");
   }
   const statement = JSON.parse(resolved.message);
   if (statement.version !== 1 || statement.repository !== source.repository ||
-      !/^[a-f0-9]{128}$/.test(statement.sourceSha512) ||
+      statement.sourceSha512 !== sourceSha512 ||
       !Array.isArray(statement.packages)) {
-    throw new Error("Invalid release approval for this repository");
+    throw new Error("Release approval does not match the attested source tree");
   }
   const packages = statement.packages.filter((pkg) => pkg.subject === selected.subject);
   if (packages.length !== 1) throw new Error("Approval must identify the requested package version");

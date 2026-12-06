@@ -16,6 +16,7 @@ def main() -> None:
         "chainman.py",
         "candidate_export.py",
         "attestation_entry.py",
+        "npm_verify_release.py",
     }:
         raise ValueError("Unknown isolated runtime entry")
     sys.path.insert(0, str(directory))

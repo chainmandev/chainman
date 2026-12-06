@@ -1,7 +1,6 @@
 {
   "name": "@chainman/npm-verify",
   "version": "1.0.0",
-  "packageManager": "pnpm@11.27.0",
   "description": "Verify npm packages with Chainman release approval and provenance",
   "license": "MIT",
   "type": "module",
@@ -16,13 +15,14 @@
   "bin": {
     "chainman-verify": "./src/cli.mjs"
   },
-  "files": ["src", "openpgp", "openpgp.wasm", "LICENSE", "LICENSE-Sequoia.txt", "NOTICE", "README.md"],
+  "files": ["src", "openpgp", "openpgp.wasm", "npm-shrinkwrap.json", "LICENSE", "LICENSE-Sequoia.txt", "NOTICE", "README.md"],
   "scripts": {
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "@sigstore/core": "4.0.2",
-    "pacote": "22.0.2",
+    "@sigstore/tuf": "5.0.2",
+    "sigstore": "5.0.1",
     "tar": "8.1.3"
   }
 }

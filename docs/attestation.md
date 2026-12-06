@@ -127,11 +127,19 @@ archive inventory to match when publisher signing is enabled. PR and
 development builds can run their normal checks before enrolling a signing
 key. Release qualification and upload require real approval.
 
-The consumer CLI in `nix/npm-verify` validates the npm registry signature,
-Sigstore attestations, publisher signature and tarball contents. It fetches
-the approval and publisher certificate from the source revision in verified
-provenance. Its optional `--signer` flag enforces a known primary fingerprint.
-Without the flag it prints the certificate and signing key that verified.
-To prepare a release of the verifier, use `just npm-verify-prepare`, copy the
-contents of `.cache/npm-verify-payload` into a project-local payload directory,
-and sign that payload. Use `just npm-verify-pack` to pack the same files.
+The [consumer CLI](../nix/npm-verify/README.md) checks the npm registry tarball,
+registry signature, Sigstore attestations, and Git source inventory against the
+publisher's committed approval. Its optional `--signer` flag enforces a known
+primary fingerprint.
+
+To release the verifier itself, stage the source candidate and its publisher's
+`release-signing.asc` in the Chainman repository. Run `just npm-verify-sign` with
+the matching Sequoia key, then stage `release-approval.pgp` and commit. Set
+`CHAINMAN_RELEASE_SIGNER_FINGERPRINT` independently in the repository's Actions
+variables. A push to public `master` that changes the approval starts the npm
+verifier workflow. The workflow can also be dispatched on `master` at the exact
+signed revision. It tests, rebuilds, verifies and attests the tarball.
+
+From a clean local checkout at the qualified revision, authenticate GitHub CLI
+and npm and set the same trusted fingerprint in the environment. Run
+`just npm-verify-publish RUN_ID` to verify the qualified run and publish to `next`.

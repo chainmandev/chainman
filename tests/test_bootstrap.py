@@ -123,6 +123,7 @@ class BootstrapTests(unittest.TestCase):
             " assert first.st_nlink >= 3, first\n"
             " record['source_deduplicated'] = True\n"
             "record.update(active_profile=os.environ.get('CHAINMAN_ACTIVE_PROFILE'), active_fingerprint=os.environ.get('CHAINMAN_ACTIVE_FINGERPRINT'))\n"
+            "record.update(release_fingerprint=os.environ.get('CHAINMAN_RELEASE_SIGNER_FINGERPRINT'))\n"
             "if pathlib.Path('/proc/self/status').exists(): record['cap_eff'] = next(line.split()[1] for line in pathlib.Path('/proc/self/status').read_text().splitlines() if line.startswith('CapEff:'))\n"
             "if pathlib.Path('/proc/self/status').exists(): record['no_new_privs'] = next(line.split()[1] for line in pathlib.Path('/proc/self/status').read_text().splitlines() if line.startswith('NoNewPrivs:'))\n"
             "if (root / '.git').exists(): record['git_root'] = subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).strip()\n"
@@ -3510,9 +3511,11 @@ nix --extra-experimental-features nix-command build --no-link --impure --print-o
             self.env,
             CHAINMAN_MODE="container-nix",
             CHAINMAN_CONTAINER_ENGINE=os.environ["CHAINMAN_TEST_CONTAINER"],
+            CHAINMAN_RELEASE_SIGNER_FINGERPRINT="A" * 64,
         )
         self.run_bootstrap("--home-purity", env=env)
         record = self.records()[0]
+        self.assertEqual(record["release_fingerprint"], "A" * 64)
         self.assertTrue(record["nix_home_blocked"])
         self.assertFalse(record["root_writable"])
         self.assertEqual(record["tmp_mode"], 0o1777)

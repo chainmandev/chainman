@@ -5,10 +5,11 @@ import { WASI } from "node:wasi";
 
 let module;
 
-export function openpgp(operation, certificate, approval) {
+export function openpgp(operation, certificate, approval, referenceTime) {
   const input = {
     certificate: certificate.toString("base64"),
     ...(approval === undefined ? {} : { approval: approval.toString("base64") }),
+    ...(referenceTime === undefined ? {} : { referenceTime }),
   };
   const directory = mkdtempSync(join(tmpdir(), "chainman-openpgp-"));
   const descriptors = [];

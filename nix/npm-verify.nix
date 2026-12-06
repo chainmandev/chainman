@@ -7,6 +7,7 @@ rec {
   payload = pkgs.runCommand "chainman-npm-verify-payload" { } ''
     mkdir -p "$out/openpgp/src"
     cp ${./npm-verify/package.json} "$out/package.json"
+    cp ${./npm-verify/npm-shrinkwrap.json} "$out/npm-shrinkwrap.json"
     cp ${./npm-verify/LICENSE} "$out/LICENSE"
     cp ${./npm-verify/NOTICE} "$out/NOTICE"
     cp ${./npm-verify/README.md} "$out/README.md"

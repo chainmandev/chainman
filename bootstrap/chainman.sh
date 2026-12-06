@@ -1471,6 +1471,7 @@ set -- --rm --init --interactive --user "$container_uid:$container_gid" --label 
     --env CHAINMAN_HOOK_REMOTE_NAME --env CHAINMAN_HOOK_REMOTE_URL \
     --env CHAINMAN_CONTROL_RECOVERY --env CHAINMAN_SETUP --env CHAINMAN_CONTAINER_PLATFORM --env CHAINMAN_CONTAINER_NETWORK_MODE --env CHAINMAN_NIX_VOLUME --env CHAINMAN_UPDATE_ACTIVE --env CHAINMAN_CONTEXT_TASK \
     --env CHAINMAN_WORKSPACE_TRANSACTION_ROOT --env CHAINMAN_SOURCE_REVISION --env CHAINMAN_HOST_PLATFORM \
+    --env CHAINMAN_RELEASE_SIGNER_FINGERPRINT \
     --env 'NIX_CONFIG=build-users-group =
 store = daemon
 auto-optimise-store = true' --env NIX_REMOTE=daemon \
