@@ -291,6 +291,7 @@ def sign(
         prefix="chainman-release-sign-", dir=root
     ) as directory:
         public_key = Path(directory) / PUBLIC_KEY
+        recovered_key = Path(directory) / "recovered.pub"
         approval = Path(directory) / APPROVAL
         signature = Path(directory) / SIGNATURE
         message_bytes = message.encode()
@@ -298,9 +299,19 @@ def sign(
             raise ValueError("Release approval exceeds its size limit")
         approval.write_bytes(message_bytes)
         public_key.write_bytes(key)
+        minisign = executable("CHAINMAN_RELEASE_MINISIGN")
+        tc.managed_run(
+            [minisign, "-R", "-s", str(secret_key), "-p", str(recovered_key)],
+            check=True,
+        )
+        recovered = recovered_key.read_bytes().splitlines()[1:2]
+        if not recovered or key.splitlines()[1:2] != recovered:
+            raise ValueError(
+                "Minisign 2 secret key does not match the staged publisher key"
+            )
         tc.managed_run(
             [
-                executable("CHAINMAN_RELEASE_MINISIGN"),
+                minisign,
                 "-S",
                 "-s",
                 str(secret_key),

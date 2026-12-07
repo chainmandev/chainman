@@ -104,8 +104,10 @@ payload. Directories and the plan are relative to the project root.
 CHAINMAN_MODE=host-nix just chainman release-approval sign .verification/pack-plan.json
 ```
 
-The command signs a versioned inventory and verifies it with the staged public
-key before writing either output. Commit `release-approval.json` and
+The command checks that the selected secret key matches the staged public key
+before signing. An encrypted key may prompt once to check the public key and
+again to sign. The command verifies the signature before writing either output.
+Commit `release-approval.json` and
 `release-approval.json.minisig2` with the candidate. Keep both outside the npm
 payload. The SHA-512 source inventory covers sorted raw Git paths, modes, and
 blob digests, including the public key. It excludes the approval and its
