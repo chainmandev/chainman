@@ -1,6 +1,5 @@
 """Publisher approval of a Git snapshot and pre-pack npm payloads."""
 
-import base64
 import hashlib
 import io
 import json
@@ -19,17 +18,19 @@ from attestation_common import keys, object_value, parse, records, sha512, strin
 from attestation_model import LoadedManifest, Policy, contained_file, relative_path
 from git_runtime import git
 
-APPROVAL = "release-approval.pgp"
-CERTIFICATE = "release-signing.asc"
+APPROVAL = "release-approval.json"
+SIGNATURE = "release-approval.json.minisig2"
+PUBLIC_KEY = "release-signing.pub"
 FINGERPRINT_ENV = "CHAINMAN_RELEASE_SIGNER_FINGERPRINT"
 MAX_APPROVAL = 16 * 1024 * 1024
-MAX_CERTIFICATE = 1024 * 1024
+MAX_SIGNATURE = 16 * 1024
+MAX_PUBLIC_KEY = 4096
 MAX_EXPANDED = 1024 * 1024 * 1024
 
 
 def fingerprint(value: str) -> str:
     if not re.fullmatch(r"[a-fA-F0-9]{64}", value):
-        raise ValueError("Expected a full OpenPGP v6 primary fingerprint")
+        raise ValueError("Expected a full SHA-256 public key fingerprint")
     return value.upper()
 
 
@@ -41,7 +42,7 @@ def source_rows(root: Path, tree: str) -> list[tuple[bytes, bytes, bytes]]:
             continue
         metadata, path = entry.split(b"\t", 1)
         mode, kind, oid = metadata.split(b" ")
-        if path == APPROVAL.encode():
+        if path in (APPROVAL.encode(), SIGNATURE.encode()):
             continue
         if kind != b"blob" or mode not in {b"100644", b"100755", b"120000"}:
             raise ValueError("Release snapshots do not support Git submodules")
@@ -203,21 +204,22 @@ def archive_inventory(data: bytes) -> list[dict[str, object]]:
     return inventory(files.values())
 
 
-def pgp(
-    operation: str, certificate: bytes, approval: bytes | None = None
-) -> dict[str, object]:
-    program = executable("CHAINMAN_RELEASE_OPENPGP")
-    inputs = {"certificate": base64.b64encode(certificate).decode("ascii")}
-    if approval is not None:
-        inputs["approval"] = base64.b64encode(approval).decode("ascii")
+def verify_files(public_key: Path, approval: Path, signature: Path) -> str:
     result = tc.managed_run(
-        [program, operation],
-        input=json.dumps(inputs),
+        [
+            executable("CHAINMAN_RELEASE_NODE"),
+            str(tc.RUNTIME / "nix/npm-verify/src/minisign-cli.mjs"),
+            str(public_key),
+            str(approval),
+            str(signature),
+        ],
         text=True,
-        stdout=subprocess.PIPE,
-        check=True,
+        capture_output=True,
+        check=False,
     )
-    return object_value(parse(result.stdout))
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "Minisign 2 verification failed")
+    return fingerprint(result.stdout.strip())
 
 
 def check_approval(
@@ -225,16 +227,20 @@ def check_approval(
     tree: str,
     policy: Policy,
     expected: str | None = None,
-) -> tuple[dict[str, object], dict[str, object]]:
-    verified = pgp(
-        "verify",
-        git_file(root, tree, CERTIFICATE, MAX_CERTIFICATE),
-        git_file(root, tree, APPROVAL, MAX_APPROVAL),
-    )
-    primary = fingerprint(string(verified.get("primaryFingerprint")))
-    if expected is not None and primary != fingerprint(expected):
-        raise ValueError("Publisher certificate does not match expected fingerprint")
-    statement = object_value(parse(string(verified.get("message"))))
+) -> tuple[dict[str, object], str]:
+    message = git_file(root, tree, APPROVAL, MAX_APPROVAL)
+    with tempfile.TemporaryDirectory(prefix="chainman-release-verify-") as temporary:
+        directory = Path(temporary)
+        public_key = directory / PUBLIC_KEY
+        approval = directory / APPROVAL
+        signature = directory / SIGNATURE
+        public_key.write_bytes(git_file(root, tree, PUBLIC_KEY, MAX_PUBLIC_KEY))
+        approval.write_bytes(message)
+        signature.write_bytes(git_file(root, tree, SIGNATURE, MAX_SIGNATURE))
+        signer = verify_files(public_key, approval, signature)
+    if expected is not None and signer != fingerprint(expected):
+        raise ValueError("Publisher key does not match expected fingerprint")
+    statement = object_value(parse(message))
     keys(statement, ["version", "repository", "sourceSha512", "packages"])
     if (
         type(statement.get("version")) is not int
@@ -245,7 +251,7 @@ def check_approval(
         raise ValueError(
             "Publisher approval does not identify the release repository and tree"
         )
-    return statement, verified
+    return statement, signer
 
 
 def sign(
@@ -257,10 +263,15 @@ def sign(
     tree = git("-C", str(root), "write-tree").decode("ascii").strip()
     if expected_tree is not None and expected_tree != tree:
         raise ValueError("Staged source changed while preparing the package payload")
-    certificate = git_file(root, tree, CERTIFICATE, MAX_CERTIFICATE)
-    primary = fingerprint(
-        string(pgp("certificate", certificate).get("primaryFingerprint"))
-    )
+    key_path = os.environ.get("CHAINMAN_RELEASE_SIGNING_KEY")
+    if not key_path:
+        raise ValueError(
+            "Set CHAINMAN_RELEASE_SIGNING_KEY to the matching Minisign 2 secret key file"
+        )
+    secret_key = Path(key_path).expanduser().resolve(strict=True)
+    if not secret_key.is_file():
+        raise ValueError("Expected a regular Minisign 2 secret key file")
+    key = git_file(root, tree, PUBLIC_KEY, MAX_PUBLIC_KEY)
     packages = []
     for entry in plan:
         keys(entry, ["directory"])
@@ -279,34 +290,42 @@ def sign(
     with tempfile.TemporaryDirectory(
         prefix="chainman-release-sign-", dir=root
     ) as directory:
-        destination = Path(directory) / APPROVAL
+        public_key = Path(directory) / PUBLIC_KEY
+        approval = Path(directory) / APPROVAL
+        signature = Path(directory) / SIGNATURE
+        message_bytes = message.encode()
+        if len(message_bytes) > MAX_APPROVAL:
+            raise ValueError("Release approval exceeds its size limit")
+        approval.write_bytes(message_bytes)
+        public_key.write_bytes(key)
         tc.managed_run(
             [
-                executable("CHAINMAN_RELEASE_SQ"),
-                "sign",
-                "--signer",
-                primary,
-                "--message",
-                "--output",
-                str(destination),
-                "-",
+                executable("CHAINMAN_RELEASE_MINISIGN"),
+                "-S",
+                "-s",
+                str(secret_key),
+                "-m",
+                str(approval),
+                "-x",
+                str(signature),
+                "-t",
+                "chainman release approval v1",
             ],
-            input=message.encode(),
             check=True,
         )
-        verified = pgp(
-            "verify", certificate, contained_file(destination.parent, APPROVAL)
-        )
+        signer = verify_files(public_key, approval, signature)
         if (
-            verified.get("primaryFingerprint") != primary
-            or verified.get("message") != message
+            approval.read_bytes() != message_bytes
             or git("-C", str(root), "write-tree").decode("ascii").strip() != tree
         ):
             raise ValueError(
-                "Publisher signing changed the release statement or staged tree"
+                "Minisign 2 signing changed the release statement or staged tree"
             )
-        destination.chmod(0o644)
-        os.replace(destination, root / APPROVAL)
+        approval.chmod(0o644)
+        signature.chmod(0o644)
+        os.replace(approval, root / APPROVAL)
+        os.replace(signature, root / SIGNATURE)
+    print(f"Publisher approval signed. Signing key {signer} (SLH-DSA-SHA2-128s)")
 
 
 def gate(loaded: LoadedManifest, policy: Policy) -> None:

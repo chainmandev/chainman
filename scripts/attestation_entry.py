@@ -36,9 +36,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 tc.ROOT, revision, configured, parsed[3] if len(parsed) == 4 else None
             )
             print(
-                f"Publisher signature valid. Certificate {signer['primaryFingerprint']}"
+                f"Publisher signature valid. Signing key {signer} (SLH-DSA-SHA2-128s)"
             )
-            print(f"Signing key {signer['signingFingerprint']}")
     elif parsed[0] == "npm-publish":
         npm_publish(parsed[1], parsed[3], configured)
     elif parsed[1] == "create":

@@ -9,8 +9,9 @@ const exec = promisify(execFile);
 const maxTree = 32 * 1024 * 1024;
 const maxPack = 512 * 1024 * 1024;
 const maxBlobs = 1024 * 1024 * 1024;
-const approvalName = Buffer.from("release-approval.pgp");
-const certificateName = Buffer.from("release-signing.asc");
+const approvalName = Buffer.from("release-approval.json");
+const signatureName = Buffer.from("release-approval.json.minisig2");
+const publicKeyName = Buffer.from("release-signing.pub");
 const separator = Buffer.from([0]);
 
 function gitOptions(cwd, signal) {
@@ -103,14 +104,17 @@ async function readBlobs(options, rows) {
 
   const digest = createHash("sha512").update("chainman.release-source.v1\0");
   let total = 0;
-  let certificate;
+  let publicKey;
+  let signature;
   let approval;
   try {
     for (const { mode, oid, path } of rows) {
       const isApproval = path.equals(approvalName);
-      const isCertificate = path.equals(certificateName);
-      const capture = isApproval || isCertificate;
-      if (capture && mode === "120000") throw new Error("Release approval and certificate must be regular Git files");
+      const isPublicKey = path.equals(publicKeyName);
+      const isSignature = path.equals(signatureName);
+      const capture = isApproval || isPublicKey || isSignature;
+      const limit = isApproval ? 16 * 1024 * 1024 : isSignature ? 16 * 1024 : 4096;
+      if (capture && mode === "120000") throw new Error("Release approval, signature and public key must be regular Git files");
       child.stdin.write(`${oid}\n`);
       while (pending.indexOf(10) === -1) {
         if (pending.length > 100) throw new Error("Invalid source Git object header");
@@ -123,7 +127,7 @@ async function readBlobs(options, rows) {
       let remaining = Number(match[2]);
       total += remaining;
       if (!Number.isSafeInteger(total) || total > maxBlobs ||
-          (capture && remaining > (isApproval ? 16 : 1) * 1024 * 1024)) {
+          (capture && remaining > limit)) {
         throw new Error("Source Git blob exceeds verification size limit");
       }
       const hash = createHash("sha512");
@@ -140,13 +144,14 @@ async function readBlobs(options, rows) {
       if (!pending.length) await more();
       if (pending[0] !== 10) throw new Error("Invalid source Git object boundary");
       pending = pending.subarray(1);
-      if (!isApproval) digest.update(path).update(separator).update(mode).update(separator).update(hash.digest());
+      if (!isApproval && !isSignature) digest.update(path).update(separator).update(mode).update(separator).update(hash.digest());
       if (isApproval) approval = Buffer.concat(chunks);
-      if (isCertificate) certificate = Buffer.concat(chunks);
+      if (isSignature) signature = Buffer.concat(chunks);
+      if (isPublicKey) publicKey = Buffer.concat(chunks);
     }
     child.stdin.end();
     if (!await completed) throw new Error("Could not read attested source Git blobs");
-    return { sourceSha512: digest.digest("hex"), certificate, approval };
+    return { sourceSha512: digest.digest("hex"), publicKey, approval, signature };
   } finally {
     child.kill();
     await completed;
@@ -157,7 +162,7 @@ export async function readSourceTree(directory, revision, signal = AbortSignal.t
   if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error("Expected a full Git revision");
   const options = gitOptions(directory, signal);
   const source = await readBlobs(options, treeRows(await git(options, ["ls-tree", "-rz", revision])));
-  if (!source.certificate || !source.approval) throw new Error("Source revision is missing the publisher approval or certificate");
+  if (!source.publicKey || !source.approval || !source.signature) throw new Error("Source revision is missing the publisher approval, signature or public key");
   return source;
 }
 

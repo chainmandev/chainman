@@ -89,11 +89,10 @@ exercise upload or prove public-registry provenance acceptance.
 
 Projects can set `publisher_signing = true` in `[attest]` to require a
 maintainer signature in addition to workflow provenance. Commit a single
-ASCII-armored OpenPGP v6 public certificate at `release-signing.asc`. Use a
-project release key and make its signing key available in the local Sequoia
-keystore when preparing a release. The supported OpenPGP v6 signatures include
-Sequoia's hybrid `mldsa65-ed25519` suite. Verification rejects MD5, SHA-1, and
-RIPEMD-160.
+Minisign 2 SLH-DSA public key at `release-signing.pub`. Generate a project
+key with `minisign -G -p release-signing.pub -s /path/to/project.key`.
+Keep the secret key outside the repository. Set
+`CHAINMAN_RELEASE_SIGNING_KEY` to its path when signing.
 
 Stage the candidate files, including generated release files. Prepare the
 exact package payload directories before producing archives, including
@@ -105,17 +104,17 @@ payload. Directories and the plan are relative to the project root.
 CHAINMAN_MODE=host-nix just chainman release-approval sign .verification/pack-plan.json
 ```
 
-The command selects the staged certificate's primary fingerprint in the local
-keystore, signs a versioned inventory, and verifies the result. Commit
-`release-approval.pgp` with the candidate and keep it outside the npm payload.
-The SHA-512 source inventory covers sorted raw Git paths, Git modes and blob
-digests, including the public certificate. The inventory excludes the
-approval itself. The signature also covers each exact npm package subject and
-the package paths, executable bits and SHA-512 file digests prepared before
-packing.
+The command signs a versioned inventory and verifies it with the staged public
+key before writing either output. Commit `release-approval.json` and
+`release-approval.json.minisig2` with the candidate. Keep both outside the npm
+payload. The SHA-512 source inventory covers sorted raw Git paths, modes, and
+blob digests, including the public key. It excludes the approval and its
+detached signature. The approval also covers each exact npm package subject
+and the package paths, executable bits, and SHA-512 file digests.
 
 Set `CHAINMAN_RELEASE_SIGNER_FINGERPRINT` independently of the candidate in the
-release workflow and publisher environment. Verify the committed approval
+release workflow and publisher environment. Use the full SHA-256 fingerprint of
+the 32 raw public key bytes, which the signing command prints. Verify the committed approval
 before packaging and run the existing publish commands afterwards.
 
 ```sh
@@ -130,11 +129,12 @@ key. Release qualification and upload require real approval.
 The [consumer CLI](../nix/npm-verify/README.md) checks the npm registry tarball,
 registry signature, Sigstore attestations, and Git source inventory against the
 publisher's committed approval. Its optional `--signer` flag enforces a known
-primary fingerprint.
+SHA-256 public key fingerprint.
 
 To release the verifier itself, stage the source candidate and its publisher's
-`release-signing.asc` in the Chainman repository. Run `just npm-verify-sign` with
-the matching Sequoia key, then stage `release-approval.pgp` and commit. Set
+`release-signing.pub` in the Chainman repository. Set
+`CHAINMAN_RELEASE_SIGNING_KEY`, then run `just npm-verify-sign`. Stage both
+approval files and commit. Set
 `CHAINMAN_RELEASE_SIGNER_FINGERPRINT` independently in the repository's Actions
 variables. A push to public `master` that changes the approval starts the npm
 verifier workflow. The workflow can also be dispatched on `master` at the exact

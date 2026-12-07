@@ -66,14 +66,12 @@ release-approval-test:
     set -eu
     fixture=$(mktemp -d)
     trap 'rm -rf "$fixture"' EXIT
-    nix --extra-experimental-features 'nix-command flakes' build --out-link "$fixture/openpgp" path:./nix#release-openpgp
-    nix --extra-experimental-features 'nix-command flakes' build --out-link "$fixture/sq" path:./nix#release-sq
+    nix --extra-experimental-features 'nix-command flakes' build --out-link "$fixture/minisign" path:./nix#release-minisign
     nix --extra-experimental-features 'nix-command flakes' build --out-link "$fixture/packed" path:./nix#npm-verify
     cp -r nix/npm-verify/src nix/npm-verify/test "$fixture"
     cp nix/npm-verify/package.json nix/npm-verify/npm-shrinkwrap.json "$fixture"
-    cp "$fixture/openpgp/lib/openpgp.wasm" "$fixture/openpgp.wasm"
-    export CHAINMAN_TEST_SQ="$fixture/sq/bin/sq"
-    export CHAINMAN_TEST_OPENPGP="$fixture/openpgp/bin/chainman-release-openpgp"
+    export CHAINMAN_TEST_MINISIGN="$fixture/minisign/bin/minisign"
+    export CHAINMAN_TEST_NODE="$(./scripts/enter.sh javascript sh -c 'command -v node')"
     set -- "$fixture/packed"/*.tgz
     test "$#" -eq 1 && test -f "$1"
     export CHAINMAN_TEST_VERIFIER_TARBALL="$1"

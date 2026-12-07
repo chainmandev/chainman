@@ -13,8 +13,7 @@ try {
     console.log(`Verified registry tarball for ${result.spec} (SHA-512 ${result.digest})`);
     console.log("npm registry signatures, npm publish attestation and GitHub provenance valid.");
     console.log(`Source ${result.source.repository}@${result.source.revision} · ${result.source.workflow}`);
-    console.log(`Publisher signature valid. Certificate ${result.primaryFingerprint}`);
-    console.log(`Signing key ${result.signingFingerprint} (${result.algorithm})`);
+    console.log(`Publisher signature valid. Signing key ${result.signingFingerprint} (${result.algorithm})`);
     if (result.pinned) console.log("Publisher fingerprint matches the supplied pin.");
   }
 } catch (error) {

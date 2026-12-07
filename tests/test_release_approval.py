@@ -1,5 +1,7 @@
 """Publisher approval uses raw Git objects and the exact authorized package set."""
 
+import base64
+import hashlib
 import io
 import os
 import subprocess
@@ -51,7 +53,8 @@ class ReleaseApprovalTests(unittest.TestCase):
             release_approval.source_digest(self.root, self.git("write-tree")), initial
         )
         source.write_text("initial")
-        (self.root / release_approval.APPROVAL).write_text("signature")
+        (self.root / release_approval.APPROVAL).write_text("approval")
+        (self.root / release_approval.SIGNATURE).write_text("signature")
         self.assertEqual(initial, self.snapshot())
         source.write_text("different")
         self.assertNotEqual(initial, self.snapshot())
@@ -115,58 +118,27 @@ class ReleaseApprovalTests(unittest.TestCase):
                 release_approval.gate(loaded(changed), policy)
 
     @unittest.skipUnless(
-        os.environ.get("CHAINMAN_TEST_SQ") and os.environ.get("CHAINMAN_TEST_OPENPGP"),
-        "requires the pinned Sequoia and OpenPGP runtime",
+        os.environ.get("CHAINMAN_TEST_MINISIGN")
+        and os.environ.get("CHAINMAN_TEST_NODE"),
+        "requires the pinned Minisign 2 and Node.js",
     )
     def test_signs_staged_source_with_corresponding_local_key(self) -> None:
-        with tempfile.TemporaryDirectory() as keystore:
-            sq = os.environ["CHAINMAN_TEST_SQ"]
-            backend = os.environ["CHAINMAN_TEST_OPENPGP"]
-            key = str(Path(keystore) / "fixture.pgp")
-            subprocess.run(
-                [
-                    sq,
-                    "--home",
-                    keystore,
-                    "key",
-                    "generate",
-                    "--shared-key",
-                    "--no-userids",
-                    "--without-password",
-                    "--cannot-encrypt",
-                    "--cannot-authenticate",
-                    "--profile",
-                    "rfc9580",
-                    "--cipher-suite",
-                    "cv25519",
-                    "--output",
-                    key,
-                    "--rev-cert",
-                    str(Path(keystore) / "fixture.rev"),
-                ],
-                check=True,
-                capture_output=True,
-            )
-            certificate = subprocess.check_output(
-                [
-                    sq,
-                    "--home",
-                    "none",
-                    "keyring",
-                    "filter",
-                    "--experimental",
-                    "--to-cert",
-                    key,
-                ]
-            )
-            subprocess.run(
-                [sq, "--home", keystore, "key", "import", key],
-                check=True,
-                capture_output=True,
-            )
-            (self.root / release_approval.CERTIFICATE).write_bytes(certificate)
+        with tempfile.TemporaryDirectory() as keys:
+            minisign = os.environ["CHAINMAN_TEST_MINISIGN"]
+            key = str(Path(keys) / "fixture.key")
+            other_key = str(Path(keys) / "other.key")
+            public_key = self.root / release_approval.PUBLIC_KEY
+            for secret, public in (
+                (key, public_key),
+                (other_key, Path(keys) / "other.pub"),
+            ):
+                subprocess.run(
+                    [minisign, "-G", "-W", "-s", secret, "-p", str(public)],
+                    check=True,
+                    capture_output=True,
+                )
             (self.root / "code").write_text("candidate")
-            self.git("add", release_approval.CERTIFICATE, "code")
+            self.git("add", release_approval.PUBLIC_KEY, "code")
             (self.root / "payload").mkdir()
             (self.root / "payload/package.json").write_text(
                 '{"name":"example","version":"1.0.0"}'
@@ -185,23 +157,31 @@ class ReleaseApprovalTests(unittest.TestCase):
             with patch.dict(
                 os.environ,
                 {
-                    "SEQUOIA_HOME": keystore,
-                    "CHAINMAN_RELEASE_SQ": sq,
-                    "CHAINMAN_RELEASE_OPENPGP": backend,
+                    "CHAINMAN_RELEASE_SIGNING_KEY": key,
+                    "CHAINMAN_RELEASE_MINISIGN": minisign,
+                    "CHAINMAN_RELEASE_NODE": os.environ["CHAINMAN_TEST_NODE"],
                     "CI": "",
                     "GITHUB_ACTIONS": "",
                 },
             ):
+                with patch.dict(
+                    os.environ, {"CHAINMAN_RELEASE_SIGNING_KEY": other_key}
+                ):
+                    with self.assertRaisesRegex(ValueError, "publisher key"):
+                        release_approval.sign(self.root, policy, "plan.json")
+                    self.assertFalse((self.root / release_approval.SIGNATURE).exists())
+                    self.assertFalse((self.root / release_approval.APPROVAL).exists())
                 release_approval.sign(self.root, policy, "plan.json")
-                self.git("add", release_approval.APPROVAL)
+                self.git("add", release_approval.APPROVAL, release_approval.SIGNATURE)
                 tree = self.git("write-tree")
                 statement, signer = release_approval.check_approval(
                     self.root, tree, policy
                 )
+                expected = hashlib.sha256(
+                    base64.b64decode(public_key.read_text().splitlines()[1])[10:]
+                ).hexdigest()
+                self.assertEqual(signer, expected.upper())
                 self.assertEqual(statement["repository"], policy.repository)
-                self.assertNotEqual(
-                    signer["primaryFingerprint"], signer["signingFingerprint"]
-                )
                 with self.assertRaisesRegex(ValueError, "expected fingerprint"):
                     release_approval.check_approval(self.root, tree, policy, "0" * 64)
                 (self.root / "code").write_text("changed")

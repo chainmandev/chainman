@@ -1,5 +1,0 @@
-Chainman npm release verifier
-
-The OpenPGP WebAssembly module uses Sequoia OpenPGP under LGPL-2.0-or-later.
-The corresponding build uses the Rust sources and Cargo.lock in openpgp/
-and the pinned recipe in nix/release-openpgp.nix in the Chainman repository.

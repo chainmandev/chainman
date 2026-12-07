@@ -18,7 +18,7 @@
         "chainman-verify": "src/cli.mjs"
       },
       "engines": {
-        "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+        "node": "^24.15.0 || >=26.0.0"
       }
     },
     "node_modules/@gar/promise-retry": {

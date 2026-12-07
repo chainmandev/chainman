@@ -3,7 +3,7 @@ import { ASN1Obj, RFC3161Timestamp, X509Certificate } from "@sigstore/core";
 import { initTUF } from "@sigstore/tuf";
 import { verify as verifyBundle } from "sigstore";
 import { entries } from "tar";
-import { openpgp } from "./openpgp.mjs";
+import { algorithm, verifyApproval } from "./minisign.mjs";
 import { fetchSource } from "./source.mjs";
 
 const npmOrigin = "https://registry.npmjs.org";
@@ -266,16 +266,16 @@ export async function verify(spec, signer, {
 } = {}) {
   const selected = exactPackage(spec);
   if (signer !== undefined && !fullFingerprint.test(signer)) {
-    throw new Error("Expected a full OpenPGP v6 primary fingerprint");
+    throw new Error("Expected a full SHA-256 public key fingerprint");
   }
-  const { bytes, digest, provenance, releaseTime } = await getEvidence(spec);
+  const { bytes, digest, provenance } = await getEvidence(spec);
   const source = identifySource(provenance, selected.subject, digest);
-  const { certificate, approval, sourceSha512 } = await getSource(source);
-  const resolved = openpgp("verify", certificate, approval, releaseTime);
-  if (signer !== undefined && resolved.primaryFingerprint !== signer.toUpperCase()) {
-    throw new Error("Publisher certificate does not match expected fingerprint");
+  const { publicKey, approval, signature, sourceSha512 } = await getSource(source);
+  const signingFingerprint = verifyApproval(publicKey, approval, signature);
+  if (signer !== undefined && signingFingerprint !== signer.toUpperCase()) {
+    throw new Error("Publisher key does not match expected fingerprint");
   }
-  const statement = JSON.parse(resolved.message);
+  const statement = JSON.parse(approval);
   if (statement.version !== 1 || statement.repository !== source.repository ||
       statement.sourceSha512 !== sourceSha512 ||
       !Array.isArray(statement.packages)) {
@@ -284,6 +284,5 @@ export async function verify(spec, signer, {
   const packages = statement.packages.filter((pkg) => pkg.subject === selected.subject);
   if (packages.length !== 1) throw new Error("Approval must identify the requested package version");
   await verifyPayload(bytes, packages[0].files);
-  const { primaryFingerprint, signingFingerprint, algorithm } = resolved;
-  return { spec, digest, source, primaryFingerprint, signingFingerprint, algorithm, pinned: signer !== undefined };
+  return { spec, digest, source, signingFingerprint, algorithm, pinned: signer !== undefined };
 }

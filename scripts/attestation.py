@@ -100,7 +100,7 @@ def run(root: Path, action: str, rest: Sequence[str]) -> int:
     elif argv[1] == "sign":
         if os.environ.get("CHAINMAN_MODE", "host-nix") != "host-nix":
             raise ValueError(
-                "Release signing requires host Nix to use the operator's local keystore"
+                "Release signing requires host Nix to use the operator's local secret key"
             )
         tc.regular_input(root, argv[2])
     # This private file transports validated configuration to the isolated entry.

@@ -2,7 +2,7 @@ name: Qualify and attest npm verifier
 on:
   push:
     branches: [master]
-    paths: [release-approval.pgp]
+    paths: [release-approval.json.minisig2]
   workflow_dispatch:
 permissions:
   contents: read
