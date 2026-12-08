@@ -587,8 +587,11 @@ expression='import (builtins.toPath (builtins.getEnv "CHAINMAN_BOOTSTRAP_HELPER"
     source = builtins.getEnv "CHAINMAN_SOURCE_ROOT";
     action = builtins.getEnv "CHAINMAN_BOOTSTRAP_ACTION";
 }'
-mode=${CHAINMAN_MODE:-container-nix}
+mode=${CHAINMAN_MODE:-host-nix}
 case "$mode" in host | host-nix | container-nix) ;; *) fail 'CHAINMAN_MODE must be host, host-nix or container-nix.' ;; esac
+# Helpers and route planning run before the final environment export; they must
+# see the selected mode, not their own default.
+export CHAINMAN_MODE="$mode"
 if [ "$mode" = container-nix ]; then
     case "$root$script_dir" in *,*) fail 'Container mount paths cannot contain commas.' ;; esac
     case "$root" in / | "${HOME:-/}") fail 'Consumer root cannot be the host root or home directory.' ;; esac
@@ -761,7 +764,7 @@ if [ "$mode" = host-nix ] || [ "${CHAINMAN_BOOTSTRAP_CONTAINER:-0}" = 1 ]; then
         case "$nix_bin" in /*) ;; *) fail 'CHAINMAN_NIX_BIN must be an absolute executable path.' ;; esac
         [ -x "$nix_bin" ] || fail 'CHAINMAN_NIX_BIN is not executable.'
     else
-        command -v nix > /dev/null 2>&1 || fail 'Host mode requires Nix; no host-language fallback is used.'
+        command -v nix > /dev/null 2>&1 || fail 'Host-Nix mode, the default, requires Nix 2.24+. Install Nix, or select CHAINMAN_MODE=container-nix to use Docker or Podman.'
     fi
     case "$nix_bin" in /*) ;; *) nix_bin=$(command -v "$nix_bin") ;; esac
     case "$nix_bin" in /*) ;; *) nix_bin=$(CDPATH='' cd -- "$(dirname -- "$nix_bin")" && pwd)/$(basename -- "$nix_bin") ;; esac

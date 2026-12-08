@@ -26,7 +26,7 @@ case "$destination" in *'
 '* | *"$(printf '\r')"*) fail 'Newlines are not supported in destination paths.' ;; esac
 set --
 if [ -n "$revision" ]; then set -- "$revision"; fi
-mode=${CHAINMAN_MODE:-container-nix}
+mode=${CHAINMAN_MODE:-host-nix}
 case "$mode" in host-nix | container-nix) ;; *) fail 'CHAINMAN_MODE must be host-nix or container-nix.' ;; esac
 check_path=$destination
 while [ "$check_path" != / ]; do
@@ -49,6 +49,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 if [ "$mode" = host-nix ]; then
+    command -v nix > /dev/null 2>&1 || fail 'Host-Nix mode, the default, requires Nix 2.24+. Install Nix, or select CHAINMAN_MODE=container-nix to use Docker or Podman.'
     "$source_root/scripts/enter.sh" updates python3 -B "$source_root/scripts/initialize.py" "$staging/project" "$@" >&2
 else
     candidates=${CHAINMAN_CONTAINER_ENGINE:-docker podman}

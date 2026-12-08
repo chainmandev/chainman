@@ -272,7 +272,7 @@ def plan(root: Path, request: str, name: str) -> tuple[bool, list[str]]:
     if (
         executable
         and task in tasks
-        and os.environ.get("CHAINMAN_MODE", "container-nix") == "container-nix"
+        and os.environ.get("CHAINMAN_MODE", "host-nix") == "container-nix"
     ):
         for dependency in workflows.order(tasks, [task]):
             entry = table(tasks[dependency], "Task")

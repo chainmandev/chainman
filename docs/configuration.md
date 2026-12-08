@@ -256,7 +256,7 @@ Whole container HOME replacement requires a project-contained directory. Explici
 HOME subdirectory mounts remain available for those credential/SDK adapters; mounts
 over HOME or project ancestors are rejected.
 
-Execution controls are `CHAINMAN_MODE` (`container-nix` by default, `host-nix`,
+Execution controls are `CHAINMAN_MODE` (`host-nix` by default, `container-nix`,
 or the discouraged caller-maintained `host` mode), `CHAINMAN_CONTAINER_ENGINE`
 (`docker` or `podman`), and `CHAINMAN_NIX_BIN` (an explicit absolute executable
 for host Nix). See [execution modes](runtime.md) for capabilities and prerequisites.

@@ -22,8 +22,8 @@ Nix roots while operations are running.
 
 ## Nix or container entry
 
-Container mode is the default. Start Docker/Podman, or explicitly choose
-`CHAINMAN_MODE=host-nix`, which requires a compatible Nix installation.
+Host-Nix mode is the default and requires Nix 2.24 or newer. Install Nix, or
+explicitly choose `CHAINMAN_MODE=container-nix`, which requires Docker or Podman.
 The explicitly selected `CHAINMAN_MODE=host` escape hatch uses caller-installed
 tools and rejects managed services and updates; see [its limits](runtime.md#caller-installed-tools-discouraged-escape-hatch).
 A Nix failure never switches modes automatically.

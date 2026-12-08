@@ -37,11 +37,11 @@ commands = [["bash", "scripts/check.sh"]]
 
 ```sh
 just chainman run check
-CHAINMAN_MODE=host-nix just chainman run check
+CHAINMAN_MODE=container-nix just chainman run check
 ```
 
-Container mode uses the project and declared mounts. Host-Nix mode runs on the host
-through Nix. Compare outputs and failure behavior with your existing workflow
+Host-Nix mode, the default, runs on the host through Nix. Container mode uses the
+project and declared mounts. Compare outputs and failure behavior with your existing workflow
 before routing more commands.
 
 ### Existing justfiles and host wrappers

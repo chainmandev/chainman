@@ -48,18 +48,34 @@ not enter the Nix store. A shallow checkout explicitly sets `shallow=1` on that
 reference, including when the flake lives in a subdirectory. It remains a shallow
 source snapshot; Chainman does not invent a revision count or complete history.
 
-## Container Nix is the default
+## Host Nix is the default
 
 ```sh
 just chainman run check
 ```
 
-The runtime selects Docker or Podman, uses its pinned Nix image, and provisions
+Host-Nix mode requires Nix 2.24 or newer and uses the selected host installation. An
+explicit `CHAINMAN_NIX_BIN` must be an absolute executable path. chainman does not
+replace the host's Nix. The same project flake supplies its language tools.
+
+A profile named `host` means the already bootstrapped execution context. In
+container mode that context remains in the container; it does not escape to the
+physical host. Existing wrappers that start Nix or Docker need review before being
+invoked inside a managed task. See [adoption](adoption.md#existing-justfiles-and-host-wrappers).
+
+## Container Nix
+
+```sh
+CHAINMAN_MODE=container-nix just chainman run check
+```
+
+Container mode needs Docker or Podman instead of a host Nix installation. The
+runtime selects Docker or Podman, uses its pinned Nix image, and provisions
 owned Nix/download volumes. Container configuration and image pins belong to the
 runtime revision, not the consumer recipe. You can select an engine explicitly:
 
 ```sh
-CHAINMAN_CONTAINER_ENGINE=podman just chainman run check
+CHAINMAN_MODE=container-nix CHAINMAN_CONTAINER_ENGINE=podman just chainman run check
 ```
 
 Ordinary project containers run as the mapped user, with dropped capabilities and
@@ -72,21 +88,6 @@ This isolation limits accidental access; it is not a hostile-code sandbox.
 Commands can write their project, share admitted caches, and access the network.
 Host orchestration and explicitly authorized host/native operations have host
 access. Container mode does not make untrusted code safe to execute.
-
-## Host Nix is explicit
-
-```sh
-CHAINMAN_MODE=host-nix just chainman run check
-```
-
-Host-Nix mode requires Nix 2.24 or newer and uses the selected host installation. An
-explicit `CHAINMAN_NIX_BIN` must be an absolute executable path. chainman does not
-replace the host's Nix. The same project flake supplies its language tools.
-
-A profile named `host` means the already bootstrapped execution context. In
-container mode that context remains in the container; it does not escape to the
-physical host. Existing wrappers that start Nix or Docker need review before being
-invoked inside a managed task. See [adoption](adoption.md#existing-justfiles-and-host-wrappers).
 
 ## Caller-installed tools: discouraged escape hatch
 

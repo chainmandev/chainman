@@ -16,7 +16,7 @@ verified update; launching a command never silently upgrades it.
 ## Prerequisites
 
 - Git and [just](https://just.systems).
-- Docker or Podman for the default **container-Nix** mode, or **Nix 2.24+** for **host-Nix** mode.
+- **Nix 2.24+** for the default **host-Nix** mode, or Docker or Podman for **container-Nix** mode.
 - Ordinary shell utilities available on supported Linux and macOS hosts.
 
 In these Nix modes, Python, Node, `gh`, curl and wget are not bootstrap prerequisites. Project SDKs come
@@ -168,10 +168,10 @@ starts Docker, requests credentials, or assumes it is on the host, first separat
 its environment entry from the underlying command. Do not create a forwarding
 loop between `check` and `just chainman run check`.
 
-For host Nix, select it explicitly:
+To run it in a container instead of through host Nix, select container mode:
 
 ```sh
-CHAINMAN_MODE=host-nix just chainman run check
+CHAINMAN_MODE=container-nix just chainman run check
 ```
 
 After the command behaves correctly, commit the recipe, pin, and configuration.

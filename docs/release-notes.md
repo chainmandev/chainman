@@ -1,7 +1,7 @@
 # chainman alpha: rolling Git snapshots
 
 chainman coordinates project-owned environments, setup, services, caches, and
-verified updates. Container Nix is the default; host Nix is supported explicitly.
+verified updates. Host Nix is the default; container Nix is supported explicitly.
 
 Consumers commit a small justfile recipe, a full Git SHA in `chainman.lock`, and
 their own configuration. The selected Git revision supplies all implementation.
@@ -47,6 +47,9 @@ review candidate changes and preserve each project's acceptance criteria.
 
 ## Development workflow improvements
 
+- Host-Nix mode is now the default; it needs Nix 2.24 or newer and no container
+  engine. To keep running in Docker or Podman, set `CHAINMAN_MODE=container-nix`.
+  A missing Nix still fails with guidance and never switches modes.
 - Service tasks no longer fail on unrelated services: only the requested closure
   needs its container engine and environment references. Unpreparable other
   services are left out of the shared controller templates.

@@ -331,6 +331,21 @@ commands = [["python3", "-c", "import os; print(':'.join(os.environ[k] for k in 
                 self.assertIn(b"requires CHAINMAN_MODE", result.stderr)
         self.assertFalse((self.project / "prepared").exists())
 
+    def test_unselected_mode_is_host_nix_and_never_falls_back_to_a_container(self):
+        del self.env["CHAINMAN_MODE"]
+        marker = self.root / "engine-called"
+        for engine in ("docker", "podman"):
+            (self.binaries / engine).write_text(
+                f'#!/bin/sh\nprintf called > "{marker}"\n'
+            )
+            (self.binaries / engine).chmod(0o755)
+        result = self.run_entry("run", "check")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Host-Nix mode, the default, requires Nix 2.24+", result.stderr)
+        self.assertIn(b"CHAINMAN_MODE=container-nix", result.stderr)
+        self.assertFalse(marker.exists())
+        self.assertFalse((self.project / "prepared").exists())
+
     def test_configuration_version_missing_tools_and_exit_status(self):
         for arguments in (("config", "validate"), ("version",), ("doctor",)):
             result = self.run_entry(*arguments)
