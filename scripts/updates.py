@@ -413,7 +413,6 @@ def restore_paths(
 
 def prepare_preview(root: Path, copy: Path, before: Mapping[str, str]) -> None:
     """Create a source-only baseline, preserving frozen submodule identities."""
-    links = gitlinks(root)
     git(
         copy,
         "init",
@@ -421,6 +420,33 @@ def prepare_preview(root: Path, copy: Path, before: Mapping[str, str]) -> None:
         "preview",
         "--object-format=" + git(root, "rev-parse", "--show-object-format"),
     )
+    files = copy_sources(root, copy, before)
+    if files:
+        git(copy, "add", "--force", "--", *files)
+    git(
+        copy,
+        "-c",
+        "user.name=Preview",
+        "-c",
+        "user.email=preview@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Disposable preview baseline",
+    )
+
+
+def copy_sources(root: Path, copy: Path, before: Mapping[str, str]) -> list[str]:
+    """Copy source entries into the Git repository COPY; return the copied files.
+
+    Initialized submodules are copied at their frozen commit and recorded in the
+    index. Symlinks keep relative, contained link text.
+    """
+    links = gitlinks(root)
     files = []
     for name in before:
         source = contained(root, str(Path(name).parent)) / Path(name).name
@@ -446,23 +472,7 @@ def prepare_preview(root: Path, copy: Path, before: Mapping[str, str]) -> None:
             files.append(name)
         elif source.exists():
             raise ValueError("Preview requires regular sources or unchanged submodules")
-    if files:
-        git(copy, "add", "--force", "--", *files)
-    git(
-        copy,
-        "-c",
-        "user.name=Preview",
-        "-c",
-        "user.email=preview@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "Disposable preview baseline",
-    )
+    return files
 
 
 def expected_entries(

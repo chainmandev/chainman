@@ -140,9 +140,10 @@ and pinned-toolchain construction on both hosts and containers. They still requi
 the original result stdout, verification status, unchanged consumer Git state, and
 detached-bundle readback. Exceeding the allowance remains an error.
 
-Scratch-run unit tests copy real Git repositories. A working copy must carry
-tracked edits and untracked files that Git does not ignore, and must omit ignored
-files. A `--committed` copy must match `HEAD`. Escaping symlinks, skip-worktree
+Scratch-run unit tests copy real Git repositories. A working copy must report
+the original `HEAD` and carry tracked edits, deletions and untracked files that
+Git does not ignore as uncommitted changes, and must omit ignored files. A
+`--committed` copy must match `HEAD` with a clean status. Escaping symlinks, skip-worktree
 entries and malformed transaction paths are refused. Public host-Nix fixtures
 start scratch runs both from an opted-in task and from the top level. They check
 the child's output, arguments and environment, and that the caller's repository is

@@ -461,9 +461,12 @@ commands = [["sh", "-c", "exec just chainman scratch-run verify-in-place"]]
 just chainman scratch-run [--committed] [--env NAME[=VALUE]]... [--output DIR] [--keep] TASK [-- ARGUMENTS...]
 ```
 
-The copy is a fresh Git repository with one commit: HEAD plus tracked changes and
-untracked files that Git does not ignore. `--committed` copies HEAD alone. The
-original repository is only read. TASK then runs in the copy as an ordinary entry:
+The copy is a fresh Git repository holding only HEAD's commit and tree, with no
+history, remotes or hooks. Its files are your working tree: tracked changes,
+deletions and untracked files that Git does not ignore. They stay uncommitted, so
+`git rev-parse HEAD` and `git status` in the copy report what they report in the
+original. `--committed` copies HEAD with a clean working tree. The original
+repository is only read. TASK then runs in the copy as an ordinary entry:
 through the copy's own `chainman` recipe and pin, with its own setup (`CHAINMAN_SETUP=auto`),
 admission and ports. Its environment is the one recorded when the outer command
 started, not the calling task's, so the copy sees no profile `PATH`, active-shell

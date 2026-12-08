@@ -1,8 +1,10 @@
 """Run one task against a disposable copy of the project (`just chainman scratch-run`).
 
-The copy is a fresh Git repository whose single commit holds HEAD plus tracked
-working changes and untracked, non-ignored files (or HEAD alone with
-`--committed`). The child is an ordinary top-level entry of that copy: it starts
+The copy is a fresh Git repository holding only HEAD's commit and tree. Its
+working tree reproduces the caller's: tracked changes, deletions and untracked,
+non-ignored files stay uncommitted, so `git rev-parse HEAD` and `git status`
+answer as they do in the original (`--committed` leaves it clean). The child is
+an ordinary top-level entry of that copy: it starts
 from the environment recorded when the outer run entered, never from the
 calling task's environment, and takes its own setup, admission and ports.
 
@@ -312,8 +314,41 @@ def check_container_child(
         )
 
 
+def transfer_head(root: Path, copy: Path, head: str) -> None:
+    """Give the Git repository COPY only HEAD's commit and tree, as a shallow HEAD."""
+    import updates
+
+    lister = subprocess.Popen(
+        ["git", "rev-list", "--objects", "--no-walk", head],
+        cwd=root,
+        stdout=subprocess.PIPE,
+    )
+    packer = subprocess.Popen(
+        ["git", "pack-objects", "--stdout", "-q"],
+        cwd=root,
+        stdin=lister.stdout,
+        stdout=subprocess.PIPE,
+    )
+    if lister.stdout is None or packer.stdout is None:
+        raise ValueError("Cannot stream HEAD's objects")
+    lister.stdout.close()
+    indexed = subprocess.run(
+        ["git", "index-pack", "--stdin"],
+        cwd=copy,
+        stdin=packer.stdout,
+        stdout=subprocess.DEVNULL,
+        check=False,
+    )
+    packer.stdout.close()
+    if (lister.wait(), packer.wait(), indexed.returncode) != (0, 0, 0):
+        raise ValueError("scratch-run could not copy HEAD's objects")
+    (copy / ".git/shallow").write_text(head + "\n")
+    updates.git(copy, "update-ref", "HEAD", head)
+    updates.git(copy, "read-tree", head)
+
+
 def copy_project(root: Path, copy: Path, committed: bool) -> str:
-    """Create the single-commit copy and return the original HEAD."""
+    """Create the copy and return the original HEAD it reports."""
     import updates
 
     if (
@@ -337,7 +372,18 @@ def copy_project(root: Path, copy: Path, committed: bool) -> str:
     before = updates.snapshot(root)
     copy.mkdir()
     with updates.preview_git_environment():
-        updates.prepare_preview(root, copy, before)
+        updates.git(
+            copy,
+            "init",
+            "-q",
+            "-b",
+            "scratch",
+            "--object-format=" + updates.git(root, "rev-parse", "--show-object-format"),
+        )
+        transfer_head(root, copy, head)
+        # The index holds HEAD's tree, so changes, deletions and untracked
+        # files remain uncommitted in the copy as they are in the original.
+        updates.copy_sources(root, copy, before)
     return head
 
 

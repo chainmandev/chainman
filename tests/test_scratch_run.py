@@ -318,8 +318,18 @@ class CopyTests(unittest.TestCase):
         self.assertEqual((copy / "a.txt").read_text(), "working\n")
         self.assertEqual(os.readlink(copy / "link"), "a.txt")
         self.assertTrue((copy / "run.sh").stat().st_mode & stat.S_IXUSR)
+        # The copy reports the original HEAD, without history, and the same
+        # uncommitted changes, so tools that record the source see the truth.
+        self.assertEqual(git(copy, "rev-parse", "HEAD"), self.head)
         self.assertEqual(git(copy, "rev-list", "--count", "HEAD"), "1")
-        self.assertEqual(git(copy, "status", "--porcelain"), "")
+        self.assertEqual(
+            sorted(
+                line.strip() for line in git(copy, "status", "--porcelain").splitlines()
+            ),
+            ["?? new.txt", "D deleted.txt", "M a.txt"],
+        )
+        self.assertEqual(git(copy, "fsck", "--no-progress"), "")
+        self.assertEqual(git(copy, "remote"), "")
         # The original repository is untouched.
         self.assertEqual(git(self.root, "rev-parse", "HEAD"), self.head)
         self.assertIn("new.txt", git(self.root, "status", "--porcelain"))
@@ -342,6 +352,7 @@ class CopyTests(unittest.TestCase):
         )
         self.assertEqual((copy / "a.txt").read_text(), "committed\n")
         self.assertEqual(git(copy, "rev-parse", "HEAD"), self.head)
+        self.assertEqual(git(copy, "status", "--porcelain"), "")
 
     def test_escaping_symlinks_and_hidden_index_entries_are_refused(self):
         (self.root / "escape").symlink_to("../outside")
