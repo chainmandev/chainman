@@ -15,7 +15,7 @@ import (
 
 func updateFixture(t *testing.T, base string, age time.Duration, bytes int64) (string, *os.File) {
 	t.Helper()
-	path, lease, r, err := updateStart(base, "-")
+	path, lease, r, err := updateStart(base, "candidate", "-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,11 +161,11 @@ func TestUpdateCacheReadOnlyDirectoriesAndExternalLinks(t *testing.T) {
 func TestUpdateCacheResumeAdmissionAndExpiry(t *testing.T) {
 	base := physicalTempDir(t)
 	path, lease := updateFixture(t, base, time.Minute, 10)
-	if _, _, _, err := updateStart(base, path); err == nil {
+	if _, _, _, err := updateStart(base, "candidate", path); err == nil {
 		t.Fatal("concurrent resume accepted")
 	}
 	lease.Close()
-	_, lease, _, err := updateStart(base, path)
+	_, lease, _, err := updateStart(base, "candidate", path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestUpdateCacheResumeAdmissionAndExpiry(t *testing.T) {
 	if _, _, err = updateCollect(base, true, true, time.Now(), 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err = updateStart(base, path); err == nil {
+	if _, _, _, err = updateStart(base, "candidate", path); err == nil {
 		t.Fatal("expired resume accepted")
 	}
 }
@@ -515,7 +515,7 @@ func TestUpdateCacheBindsDaemonBeforeRegistrationAndCollection(t *testing.T) {
 	if got := updateCacheAction([]string{"engine", base, path, engine}); got == 0 {
 		t.Fatal("registration silently rebound the daemon")
 	}
-	if _, _, _, err = updateStart(base, path); err == nil {
+	if _, _, _, err = updateStart(base, "candidate", path); err == nil {
 		t.Fatal("resumed against a different daemon")
 	}
 	entries, removed, err := updateCollect(base, true, true, time.Now(), 0)
@@ -625,7 +625,7 @@ func TestUpdateCacheIndependentServiceLeaseProtectsCandidate(t *testing.T) {
 	defer func() { writer.Close(); cmd.Wait() }()
 	lease.Close()
 	closeForwarded(cmd)
-	if _, _, _, err = updateStart(base, path); err == nil {
+	if _, _, _, err = updateStart(base, "candidate", path); err == nil {
 		t.Fatal("resumed while a detached child still owns the candidate")
 	}
 	_, removed, err := updateCollect(base, true, true, time.Now(), 0)

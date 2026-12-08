@@ -140,7 +140,7 @@ func TestUpdateCacheLegacyMigrationRequiresIdleResume(t *testing.T) {
 	if got := updateCacheAction([]string{"engine", base, path, engine}); got == 0 {
 		t.Fatal("new helper implicitly migrated a legacy transaction")
 	}
-	if _, admitted, _, err := updateStart(base, path); err == nil {
+	if _, admitted, _, err := updateStart(base, "candidate", path); err == nil {
 		admitted.Close()
 		t.Fatal("resumed a legacy transaction while its owner was active")
 	}
@@ -149,7 +149,7 @@ func TestUpdateCacheLegacyMigrationRequiresIdleResume(t *testing.T) {
 		t.Fatalf("changed active legacy receipt: %s %v", after, err)
 	}
 	lease.Close()
-	_, resumed, migrated, err := updateStart(base, path)
+	_, resumed, migrated, err := updateStart(base, "candidate", path)
 	if err != nil {
 		t.Fatal(err)
 	}

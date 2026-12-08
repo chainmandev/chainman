@@ -1,7 +1,8 @@
 package main
 
-// Update candidates are disposable diagnostics, not recovery archives. The host
-// owns collection so container clients never need access to an engine socket.
+// Update candidates and scratch runs are disposable diagnostics, not recovery
+// archives. The host owns collection so container clients never need access to
+// an engine socket. Both kinds share one admission gate and retention budget.
 import (
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -18,6 +20,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const updateLimit int64 = 12 << 30
@@ -35,6 +39,7 @@ type updateReceipt struct {
 
 type updateEntry struct {
 	Path     string    `json:"path"`
+	Kind     string    `json:"kind"`
 	Bytes    int64     `json:"bytes"`
 	Active   bool      `json:"active"`
 	Eligible bool      `json:"eligible"`
@@ -294,7 +299,8 @@ func updateCollect(base string, remove, all bool, now time.Time, limit int64) ([
 	}
 	var idleBytes int64
 	for _, child := range children {
-		if !strings.HasPrefix(child.Name(), "candidate.") || !child.IsDir() {
+		kind, _, found := strings.Cut(child.Name(), ".")
+		if !found || (kind != "candidate" && kind != "scratch") || !child.IsDir() {
 			continue
 		}
 		path := filepath.Join(pool, child.Name())
@@ -306,7 +312,7 @@ func updateCollect(base string, remove, all bool, now time.Time, limit int64) ([
 		if err != nil {
 			continue
 		}
-		entry := updateEntry{Path: path, receipt: r, Expires: r.Touched.Add(updateAge)}
+		entry := updateEntry{Path: path, Kind: kind, receipt: r, Expires: r.Touched.Add(updateAge)}
 		if remove && r.Schema == 1 {
 			if err = updateProtectLegacy(path, r); err != nil {
 				protect(&entry, err)
@@ -357,8 +363,11 @@ func updateCollect(base string, remove, all bool, now time.Time, limit int64) ([
 	return entries, removed, errors.Join(failures...)
 }
 
-func updateStart(base, resume string) (string, *os.File, updateReceipt, error) {
+func updateStart(base, kind, resume string) (string, *os.File, updateReceipt, error) {
 	var r updateReceipt
+	if kind != "candidate" && kind != "scratch" {
+		return "", nil, r, fmt.Errorf("unknown update transaction kind: %s", kind)
+	}
 	pool, gate, err := updateGate(base)
 	if err != nil {
 		return "", nil, r, err
@@ -366,16 +375,26 @@ func updateStart(base, resume string) (string, *os.File, updateReceipt, error) {
 	defer gate.Close()
 	path := resume
 	if path == "-" {
-		path, err = os.MkdirTemp(pool, "candidate.")
+		path, err = os.MkdirTemp(pool, kind+".")
 		if err != nil {
 			return "", nil, r, err
 		}
 		r = updateReceipt{Schema: updateSchema, Token: token(), Touched: time.Now()}
-		if err = atomic(filepath.Join(path, ".transaction.json"), r); err != nil {
-			return "", nil, r, err
+		err = atomic(filepath.Join(path, ".transaction.json"), r)
+		if err == nil && kind == "scratch" {
+			// Scratch clients may only see their transaction (for example as a
+			// container mount), so allocate its private layout with the receipt.
+			if err = os.Mkdir(filepath.Join(path, "control"), 0700); err == nil {
+				err = os.Mkdir(filepath.Join(path, "runs"), 0700)
+			}
+		}
+		if err != nil {
+			// Still gated and unpublished: no owner or witness can exist yet.
+			return "", nil, r, errors.Join(err, updateRemove(path))
 		}
 	} else {
-		if filepath.Dir(path) != pool || !strings.HasPrefix(filepath.Base(path), "candidate.") {
+		// A scratch transaction ends with its single supervisor; only candidates resume.
+		if kind != "candidate" || filepath.Dir(path) != pool || !strings.HasPrefix(filepath.Base(path), "candidate.") {
 			return "", nil, r, fmt.Errorf("resume must select a retained v1 transaction")
 		}
 		r, err = updateRead(path)
@@ -494,7 +513,7 @@ func updateRun(base, resume, action string, argv []string) int {
 	if _, _, err := updateCollect(base, true, false, time.Now(), updateLimit); err != nil {
 		fmt.Fprintln(os.Stderr, "Chainman: update cache maintenance:", err)
 	}
-	path, lease, _, err := updateStart(base, resume)
+	path, lease, _, err := updateStart(base, "candidate", resume)
 	if err != nil {
 		return exitCode(err)
 	}
@@ -543,6 +562,97 @@ func updateRun(base, resume, action string, argv []string) int {
 	return result
 }
 
+// A scratch transaction lives exactly as long as its supervised command, which
+// may be an interactive task starting several scratch runs. The command stays in
+// the caller's process group, so the terminal keeps addressing it directly; the
+// lease stays close-on-exec in this supervisor, which outlives the command.
+func updateScratch(base string, argv []string) int {
+	if len(argv) == 0 {
+		return 2
+	}
+	if _, _, err := updateCollect(base, true, false, time.Now(), updateLimit); err != nil {
+		fmt.Fprintln(os.Stderr, "Chainman: update cache maintenance:", err)
+	}
+	// Receive cancellation from allocation on: admission then vetoes a launch
+	// that was interrupted before the command could observe the signal itself.
+	signals := make(chan os.Signal, 8)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(signals)
+	path, lease, _, err := updateStart(base, "scratch", "-")
+	if err != nil {
+		return exitCode(err)
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	for _, value := range os.Environ() {
+		if !strings.HasPrefix(value, "CHAINMAN_SCRATCH_TRANSACTION=") {
+			cmd.Env = append(cmd.Env, value)
+		}
+	}
+	cmd.Env = append(cmd.Env, "CHAINMAN_SCRATCH_TRANSACTION="+path)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err = startAdmitted(cmd, signals); err == nil {
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		for waiting := true; waiting; {
+			select {
+			case err = <-done:
+				waiting = false
+			case sig := <-signals:
+				// The terminal already interrupts the whole foreground group.
+				// Direct termination reaches only this supervisor; relay it.
+				if sig != syscall.SIGINT {
+					_ = cmd.Process.Signal(sig)
+				}
+			}
+		}
+	}
+	result := exitCode(err)
+	_, gate, finish := updateGate(base)
+	if finish == nil {
+		finish = updateScratchFinish(path)
+		gate.Close()
+	}
+	if finish != nil {
+		fmt.Fprintln(os.Stderr, "Chainman: scratch receipt:", finish)
+	}
+	lease.Close()
+	if _, _, err = updateCollect(base, true, false, time.Now(), updateLimit); err != nil {
+		fmt.Fprintln(os.Stderr, "Chainman: update cache maintenance:", err)
+	}
+	return result
+}
+
+// Called under the pool gate after the supervised command has exited. Retained
+// runs keep the transaction until expiry or budget pressure; an empty one is done.
+func updateScratchFinish(path string) error {
+	r, err := updateRead(path)
+	if err != nil {
+		return err
+	}
+	// The entry environment can hold credentials. Never retain it with the runs,
+	// and resolve it relative to the directory itself, never through a link.
+	control, err := os.OpenFile(filepath.Join(path, "control"), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err == nil {
+		err = unix.Unlinkat(int(control.Fd()), "entry-environment", 0)
+		control.Close()
+	}
+	var failures []error
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		failures = append(failures, fmt.Errorf("remove entry environment: %w", err))
+	}
+	runs, err := os.OpenFile(filepath.Join(path, "runs"), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err == nil {
+		_, err = runs.Readdirnames(1)
+		runs.Close()
+	}
+	// Unreadable evidence retains the transaction like a retained run would.
+	if err != nil && err != io.EOF {
+		failures = append(failures, fmt.Errorf("inspect scratch runs: %w", err))
+	}
+	r.Touched, r.Complete = time.Now(), err == io.EOF
+	return errors.Join(append(failures, atomic(filepath.Join(path, ".transaction.json"), r))...)
+}
+
 func updateCacheAction(args []string) int {
 	if len(args) < 2 {
 		return 2
@@ -554,6 +664,11 @@ func updateCacheAction(args []string) int {
 			return 2
 		}
 		return updateRun(base, args[2], args[3], args[4:])
+	case "scratch":
+		if len(args) < 3 {
+			return 2
+		}
+		return updateScratch(base, args[2:])
 	case "engine":
 		if len(args) != 4 {
 			return 2

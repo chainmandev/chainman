@@ -374,25 +374,22 @@ func taskCommand(action, path string) (result int) {
 	return waitTask(cmd, terminal, signals, changed, resumed)
 }
 
-// No ExtraFiles are installed at this boundary. Remove the corresponding host
-// advertisements as well, including explicit command-environment overrides.
-// Paths/tokens used for engine/container recovery and consent remain intact.
-func isolateContainerDescriptors(cmd *exec.Cmd) error {
-	// os/exec relies on close-on-exec flags for descriptors it did not open.
-	// Inherited duplicates can be unadvertised (or above the shell's FD range).
-	// Mark every non-stdio descriptor without closing the anchor's own leases.
-	// Go-created descriptors already have CLOEXEC; an entry closed since this
-	// snapshot is harmless. Refuse launch if the boundary cannot be established.
+// os/exec relies on close-on-exec flags for descriptors it did not open.
+// Inherited duplicates can be unadvertised (or above the shell's FD range).
+// Mark every non-stdio descriptor without closing the anchor's own leases.
+// Go-created descriptors already have CLOEXEC; an entry closed since this
+// snapshot is harmless. Refuse launch if the boundary cannot be established.
+func closeInheritedDescriptors() error {
 	directory, err := os.Open("/dev/fd")
 	if err != nil {
-		return fmt.Errorf("inspect container descriptor boundary: %w", err)
+		return fmt.Errorf("inspect descriptor boundary: %w", err)
 	}
 	// Darwin's fdescfs lists slots that cannot necessarily be statted. Read
 	// names only; ReadDir may attempt fstatat and fail before we can check FDs.
 	names, err := directory.Readdirnames(-1)
 	directory.Close()
 	if err != nil {
-		return fmt.Errorf("read container descriptor boundary: %w", err)
+		return fmt.Errorf("read descriptor boundary: %w", err)
 	}
 	for _, name := range names {
 		fd, err := strconv.Atoi(name)
@@ -400,20 +397,34 @@ func isolateContainerDescriptors(cmd *exec.Cmd) error {
 			continue
 		}
 		if _, err = unix.FcntlInt(uintptr(fd), unix.F_SETFD, unix.FD_CLOEXEC); err != nil && !errors.Is(err, syscall.EBADF) {
-			return fmt.Errorf("isolate container descriptor %d: %w", fd, err)
+			return fmt.Errorf("isolate inherited descriptor %d: %w", fd, err)
 		}
 	}
-	advertisements := map[string]bool{
-		"TOOLCHAIN_LOCK_FD": true, "TOOLCHAIN_GATE_FD": true,
-		"TOOLCHAIN_COMPAT_FD": true, "TOOLCHAIN_ANCESTOR_FDS": true,
-		"TOOLCHAIN_OPERATION_ID": true, "CHAINMAN_COMPILER_OWNER": true,
-		"CHAINMAN_SERVICE_LEASE_FDS": true, "CHAINMAN_SERVICE_CONTEXT_FD": true,
-		"CHAINMAN_UPDATE_LEASE_FD": true, "CHAINMAN_STORAGE_FDS": true,
+	return nil
+}
+
+// Host descriptor context that is meaningless once no descriptor crosses a boundary.
+func descriptorAdvertisement(name string) bool {
+	switch name {
+	case "TOOLCHAIN_LOCK_FD", "TOOLCHAIN_GATE_FD", "TOOLCHAIN_COMPAT_FD", "TOOLCHAIN_ANCESTOR_FDS",
+		"TOOLCHAIN_OPERATION_ID", "CHAINMAN_COMPILER_OWNER", "CHAINMAN_SERVICE_LEASE_FDS",
+		"CHAINMAN_SERVICE_CONTEXT_FD", "CHAINMAN_UPDATE_LEASE_FD", "CHAINMAN_STORAGE_FDS":
+		return true
+	}
+	return strings.HasPrefix(name, "CHAINMAN_OPERATION_")
+}
+
+// No ExtraFiles are installed at this boundary. Remove the corresponding host
+// advertisements as well, including explicit command-environment overrides.
+// Paths/tokens used for engine/container recovery and consent remain intact.
+func isolateContainerDescriptors(cmd *exec.Cmd) error {
+	if err := closeInheritedDescriptors(); err != nil {
+		return err
 	}
 	env := cmd.Env[:0]
 	for _, value := range cmd.Env {
 		name, _, _ := strings.Cut(value, "=")
-		if !advertisements[name] && !strings.HasPrefix(name, "CHAINMAN_OPERATION_") {
+		if !descriptorAdvertisement(name) {
 			env = append(env, value)
 		}
 	}
