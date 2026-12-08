@@ -56,6 +56,9 @@ review candidate changes and preserve each project's acceptance criteria.
   with the environment recorded at entry. Tasks declare `scratch_runs = true`
   to call it; copies share the update-candidate retention. See
   [scratch copies](configuration.md#scratch-copies).
+- Nested `just chainman` commands started through Node, pnpm or another wrapper
+  that closes inherited descriptors no longer fail with "Bad file descriptor".
+  They take their own storage leases, as they already did for operation leases.
 - Service tasks no longer fail on unrelated services: only the requested closure
   needs its container engine and environment references. Unpreparable other
   services are left out of the shared controller templates.

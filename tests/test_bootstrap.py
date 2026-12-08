@@ -3007,6 +3007,47 @@ commands=[["sh","-c","exec just chainman scratch-run report"]]
     def test_container_scratch_run_smoke(self):
         self.scratch_run_smoke(container=True)
 
+    def test_nested_entry_through_a_wrapper_that_closes_descriptors(self):
+        # Node, pnpm and Python's subprocess pass only stdio to children but
+        # keep the environment, so lease advertisements name closed numbers.
+        self.use_real_runtime()
+        self.write_lock()
+        cache = Path(self.shared.name).resolve() / "wrapper cache"
+        self.env["XDG_CACHE_HOME"] = str(cache)
+        self.addCleanup(
+            shutil.rmtree, cache / "chainman/updates/v1", ignore_errors=True
+        )
+        env = dict(self.env, CHAINMAN_SETUP="auto")
+        wrapper = (
+            "import subprocess, sys; "
+            "sys.exit(subprocess.run(['just', 'chainman', *sys.argv[1:]]).returncode)"
+        )
+        (self.root / ".gitignore").write_text(".cache/\nreal-runtime/\n")
+        (self.root / "chainman.toml").write_text(f"""schema=3
+[project]
+default_profile="default"
+[profiles.default]
+runtime_profile="core"
+[tasks.report]
+commands=[["sh","-c","echo copied"]]
+[tasks.exec]
+commands=[["python3","-c",{json.dumps(wrapper)},"exec","--","echo","nested"]]
+[tasks.scratch]
+scratch_runs=true
+commands=[["python3","-c",{json.dumps(wrapper)},"scratch-run","report"]]
+""")
+        self.lifecycle_git("init", "-b", "main")
+        self.lifecycle_git("config", "user.name", "Fixture")
+        self.lifecycle_git("config", "user.email", "fixture@example.invalid")
+        self.lifecycle_git("config", "commit.gpgsign", "false")
+        self.lifecycle_git("config", "core.hooksPath", "/dev/null")
+        self.lifecycle_git("add", ".")
+        self.lifecycle_git("commit", "-qm", "Wrapper fixture")
+        for task, expected in (("exec", "nested\n"), ("scratch", "copied\n")):
+            with self.subTest(task=task):
+                result = self.run_bootstrap("run", task, env=env, timeout=900)
+                self.assertEqual(result.stdout, expected)
+
     def test_host_nested_readiness_smoke(self):
         self.nested_readiness_smoke()
 

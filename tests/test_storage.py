@@ -712,9 +712,10 @@ interrupted(signal.sigwait({signal.SIGINT}), None)
             self.assertEqual(storage.runtime_check(args), 0)
             with self.assertRaises(ValueError):
                 storage.runtime_check([*args[:2], "/nix/store/other-source"])
+            # A wrapper closed the advertised lease: take a fresh admission
+            # rather than trusting it. Internal entry rejects anything but 0.
             with patch.dict(os.environ, {storage.FDS: "[999999]"}):
-                with self.assertRaises(OSError):
-                    storage.runtime_check(args)
+                self.assertEqual(storage.runtime_check(args), 3)
         self.assertEqual(storage.runtime_check(args), 3)
 
     def test_terminal_launcher_avoids_forking_a_threaded_test_runner(self):
@@ -1133,14 +1134,36 @@ interrupted(signal.sigwait({signal.SIGINT}), None)
         with storage.use(pool, "a" * 40, "runtime"):
             self.assertNotEqual(before, storage.receipt(entry)["epoch"])
 
-    def test_missing_or_reused_inherited_descriptor_is_rejected(self):
+    def test_closed_inherited_descriptor_borrows_nothing_and_drops_the_advertisement(
+        self,
+    ):
+        # Wrappers such as Node keep the environment but pass only stdio.
         entry = self.populated()
         with patch.dict(
             os.environ,
             {storage.PATHS: json.dumps([str(entry)]), storage.FDS: "[999999]"},
         ):
-            with self.assertRaises(OSError):
-                storage.inherited()
+            self.assertEqual(storage.inherited(), ([], ()))
+            self.assertNotIn(storage.PATHS, os.environ)
+            self.assertNotIn(storage.FDS, os.environ)
+            # A fresh lease replaces the stale advertisement.
+            with storage.use(self.pool, "downloads", "downloads"):
+                paths, fds = storage.inherited()
+                self.assertEqual(paths, [entry])
+                self.assertNotIn(999999, fds)
+
+    def test_reused_inherited_descriptor_is_rejected(self):
+        entry = self.populated()
+        with open(self.root / "unrelated", "w") as unrelated:
+            with patch.dict(
+                os.environ,
+                {
+                    storage.PATHS: json.dumps([str(entry)]),
+                    storage.FDS: json.dumps([unrelated.fileno()]),
+                },
+            ):
+                with self.assertRaisesRegex(ValueError, "descriptor changed"):
+                    storage.inherited()
 
 
 if __name__ == "__main__":

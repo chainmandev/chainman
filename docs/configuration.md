@@ -208,7 +208,9 @@ caller dies, including forced termination. The pipe is not forwarded to workload
 normal terminal interrupts still leave cache shutdown to the caller's cleanup.
 
 If a subprocess wrapper closes inherited operation descriptors while retaining
-their environment variables, the next command obtains a new operation lease.
+their environment variables, the next command obtains new operation and storage
+leases. Node, pnpm and Python's `subprocess` module are such wrappers: they pass
+children only stdin, stdout and stderr.
 Ordinary commands can coexist with their parent; an exclusive update or cleanup
 still refuses to run while independent operations are active. Such a wrapper cannot
 borrow its parent's exclusive admission through environment variables alone.

@@ -444,9 +444,23 @@ def inherited(
     for path, fd in zip(paths, fds, strict=True):
         if not isinstance(path, str) or type(fd) is not int or fd < 3:
             raise ValueError("Invalid storage lease identity")
+    try:
+        opened = [os.fstat(fd) for fd in fds]
+    except OSError as error:
+        if error.errno != errno.EBADF:
+            raise
+        # Subprocess wrappers (Node, pnpm, Python's subprocess) can keep the
+        # environment while closing these descriptors. Borrow nothing: callers
+        # take their own leases, and the parent still holds its own. Drop the
+        # stale advertisement so a child cannot match a reused descriptor.
+        if env is os.environ:
+            for key in (PATHS, FDS):
+                os.environ.pop(key, None)
+        return [], ()
+    for path, info in zip(paths, opened, strict=True):
         entry = Path(path)
         receipt(entry)
-        if not os.path.samestat(os.fstat(fd), (entry / ".lease").lstat()):
+        if not os.path.samestat(info, (entry / ".lease").lstat()):
             raise ValueError("Inherited storage descriptor changed")
     return [Path(p) for p in paths], tuple(fds)
 

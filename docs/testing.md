@@ -150,7 +150,9 @@ unchanged. A copy must be removed after success and retained after failure, with
 the child's exit status. The fixtures also check the transaction kind in the
 shared candidate store, pruning, and refusal for tasks that have not opted in and
 for runs already inside a scratch copy. The opt-in container suite repeats these
-checks with the copy made inside the container.
+checks with the copy made inside the container. Another host-Nix fixture starts
+nested `exec` and `scratch-run` through a wrapper that passes only stdio, as Node
+and pnpm do.
 
 Real lifecycle tests run Git-pinned runtimes through Nix. They must demonstrate
 successful updates and cleanup, failed candidates, interruption/resume, and runtime
