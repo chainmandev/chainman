@@ -339,6 +339,18 @@ Unknown, symlinked and foreign-owned entries are likewise not cleanup targets.
 Inspect legacy workspaces manually after their operations have stopped. Existing
 consumer pins must be updated to receive the bounded-retention behavior.
 
+### Scratch copies
+
+[`scratch-run`](configuration.md#scratch-copies) copies live in `scratch.*`
+transactions in the same store and follow the same rules: they are disposable,
+share the 24-hour and 12 GiB limits, appear in `update-cache-status` with
+`"kind": "scratch"`, and are removed by `update-cache-prune`. A task that may start
+scratch runs holds one transaction for its lifetime. The environment recorded at
+its entry is kept in that transaction's private control directory and deleted
+when the task ends; it can contain credentials from your shell. Copies of
+successful runs are removed immediately; failed, interrupted and `--keep` copies
+remain until collection.
+
 ## Native SDKs and credentials
 
 Apple SDK workflows require an appropriate macOS host and Xcode/Command Line Tools;

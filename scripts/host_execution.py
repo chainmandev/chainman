@@ -65,6 +65,7 @@ def validate_tasks(tasks: Mapping[str, object], names: Sequence[str]) -> None:
                 "exclusive_services",
                 "wait_for_services",
                 "cleanup_children",
+                "scratch_runs",
                 "timeout_seconds",
                 "timeout_env",
             )

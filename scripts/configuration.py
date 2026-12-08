@@ -22,7 +22,7 @@ def table(value: object, location: str) -> Table:
 
 FIELDS = {
     "tasks": set(
-        "commands profile directory source_root_env presentation depends_on setup services cleanup_children timeout_seconds timeout_env shutdown_seconds wait_for_services environment context_environment transport exclusive exclusive_services serial_group network_service allowed_modes allowed_platforms".split()
+        "commands profile directory source_root_env presentation depends_on setup services cleanup_children timeout_seconds timeout_env shutdown_seconds wait_for_services environment context_environment transport exclusive exclusive_services serial_group network_service allowed_modes allowed_platforms scratch_runs".split()
     ),
     "setup": set(
         "commands profile directory source_root_env depends_on inputs exclude_inputs environment_inputs artifacts readiness pnpm".split()
@@ -51,7 +51,7 @@ TABLES = {
     ),
 }
 BOOLEANS = set(
-    "trim_body optional trim pnpm compiler_cache cleanup_children wait_for_services exclusive exclusive_services read_only host_access".split()
+    "trim_body optional trim pnpm compiler_cache cleanup_children wait_for_services exclusive exclusive_services read_only host_access scratch_runs".split()
 )
 ARRAYS = set(
     "commands command shutdown_command depends_on setup services inputs exclude_inputs environment_inputs artifacts paths ignore ports mounts volumes job_variables entry_setup allowed_modes allowed_platforms".split()

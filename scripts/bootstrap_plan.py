@@ -15,7 +15,7 @@ import project_environment
 import execution_transport
 import workflows
 import source_roots
-from adapter_data import array, strings, table, text
+from adapter_data import Table, array, strings, table, text
 
 
 INTERNAL = {
@@ -152,6 +152,19 @@ def discover(root: Path, request: str) -> dict[str, str]:
     return source_roots.raw_inventory(cfg, inherited_environment(cfg))
 
 
+def scratch_runs(request: str, task: str, tasks: Table) -> bool:
+    """A declared task graph that may copy the project holds a scratch transaction."""
+    return (
+        request not in INTERNAL
+        and not request.startswith("_")
+        and task in tasks
+        and any(
+            table(tasks[key], "Task").get("scratch_runs")
+            for key in workflows.order(tasks, [task])
+        )
+    )
+
+
 def plan(root: Path, request: str, name: str) -> tuple[bool, list[str]]:
     # Recovery consumes saved ownership state, never current declarations. Keep
     # nested native-tool export available through the same read-only transport.
@@ -184,6 +197,8 @@ def plan(root: Path, request: str, name: str) -> tuple[bool, list[str]]:
         )
     )
     options = ["--controller", "1"] if controller else []
+    if scratch_runs(request, task, tasks):
+        options += ["--scratch-runs", "1"]
     patterns = strings(
         table(cfg.get("environment", {}), "Project environment").get("pass", []),
         "Environment pass patterns",
@@ -372,6 +387,9 @@ def main() -> None:
     )
     if action == "route":
         print("1" if controller else "0")
+    elif action == "entry":
+        print("1" if controller else "0")
+        print("1" if "--scratch-runs" in options else "0")
     elif action == "options":
         if options:
             print("\n".join(map(line, options)))

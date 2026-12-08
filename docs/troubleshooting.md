@@ -33,6 +33,13 @@ inside a managed environment. Route its underlying command instead; see
 [host wrappers](adoption.md#existing-justfiles-and-host-wrappers). A `host` profile
 inside container mode does not mean the physical host.
 
+"Chainman reentry requires an active environment for this project" means a task
+started Chainman in another directory, such as its own temporary copy of the
+project. Use [`scratch-run`](configuration.md#scratch-copies) for that. Its own
+refusals name the missing `scratch_runs = true` declaration, a nested scratch run,
+or, in container mode, the transport, services or pin that the task's container
+cannot provide.
+
 Missing native SDKs require the project's platform setup. Do not broaden mount
 permissions to work around a missing tool. Declare the actual SDK path and the
 specific task that needs it.

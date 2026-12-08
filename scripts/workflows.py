@@ -228,6 +228,12 @@ def configuration(root: Path) -> Table:
             raise ValueError(
                 "Exclusive maintenance tasks cannot acquire or borrow services"
             )
+        if any(task.get("scratch_runs", False) for task in graph) and any(
+            task.get("services") for task in graph
+        ):
+            # Service tasks start through the host controller, which cannot
+            # hold the transaction that scratch copies are made in.
+            raise ValueError("Tasks that start scratch runs cannot acquire services")
         if spec.get("wait_for_services") and not any(
             task.get("services") for task in graph
         ):

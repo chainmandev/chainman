@@ -140,6 +140,18 @@ and pinned-toolchain construction on both hosts and containers. They still requi
 the original result stdout, verification status, unchanged consumer Git state, and
 detached-bundle readback. Exceeding the allowance remains an error.
 
+Scratch-run unit tests copy real Git repositories. A working copy must carry
+tracked edits and untracked files that Git does not ignore, and must omit ignored
+files. A `--committed` copy must match `HEAD`. Escaping symlinks, skip-worktree
+entries and malformed transaction paths are refused. Public host-Nix fixtures
+start scratch runs both from an opted-in task and from the top level. They check
+the child's output, arguments and environment, and that the caller's repository is
+unchanged. A copy must be removed after success and retained after failure, with
+the child's exit status. The fixtures also check the transaction kind in the
+shared candidate store, pruning, and refusal for tasks that have not opted in and
+for runs already inside a scratch copy. The opt-in container suite repeats these
+checks with the copy made inside the container.
+
 Real lifecycle tests run Git-pinned runtimes through Nix. They must demonstrate
 successful updates and cleanup, failed candidates, interruption/resume, and runtime
 upgrades that leave the consumer bootstrap byte-identical. Native service tests add

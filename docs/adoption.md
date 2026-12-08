@@ -105,6 +105,11 @@ before executing commands. Leave the shell and start those tasks from the host.
 Environment markers alone never establish service ownership. These `CHAINMAN_*`
 bindings are runtime-provided context, never user configuration.
 
+Reentry always stays in the active project. A wrapper that copies the project to a
+temporary directory and runs Chainman there is a different project and is refused.
+Declare `scratch_runs = true` on the task and call `just chainman scratch-run TASK`
+instead; see [scratch copies](configuration.md#scratch-copies).
+
 ## 3. Add setup ownership
 
 Define installation inputs and readiness artifacts so tasks can check setup

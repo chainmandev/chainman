@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import pty
+import re
 import select
 import shutil
 import shlex
@@ -2884,6 +2885,127 @@ commands=[["just","chainman","run","check"]]
         )
         self.assertNotEqual(denied.returncode, 0)
         self.assertIn("setup:input.txt", denied.stderr)
+
+    def scratch_run_smoke(self, *, container=False):
+        self.use_real_runtime()
+        self.write_lock()
+        cache = Path(self.shared.name).resolve() / "scratch cache"
+        self.env["XDG_CACHE_HOME"] = str(cache)
+        store = cache / "chainman/updates/v1"
+        self.addCleanup(shutil.rmtree, store, ignore_errors=True)
+        env = dict(self.env, CHAINMAN_SETUP="auto")
+        if container:
+            env.update(
+                CHAINMAN_MODE="container-nix",
+                CHAINMAN_CONTAINER_ENGINE=os.environ["CHAINMAN_TEST_CONTAINER"],
+                CHAINMAN_NIX_VOLUME=os.environ.get(
+                    "CHAINMAN_TEST_WARM_VOLUME", self.test_volume
+                ),
+            )
+        (self.root / ".gitignore").write_text(
+            ".cache/\nreal-runtime/\nignored.txt\nout/\n"
+        )
+        (self.root / "report.sh").write_text(
+            "#!/bin/sh\n"
+            "printf '%s|%s|%s|%s|%s\\n' \"$(cat state.txt)\" "
+            '"$(if [ -e ignored.txt ]; then echo leaked; else echo clean; fi)" '
+            '"${GIVEN:-unset}" "${CHAINMAN_SCRATCH_ACTIVE:-}" "$*"\n'
+            'if [ -n "${CHAINMAN_SCRATCH_OUTPUT:-}" ]; then pwd > "$CHAINMAN_SCRATCH_OUTPUT/copy"; fi\n'
+            'exit "${EXIT_WITH:-0}"\n'
+        )
+        (self.root / "state.txt").write_text("committed\n")
+        (self.root / "chainman.toml").write_text("""schema=3
+[project]
+default_profile="default"
+[profiles.default]
+runtime_profile="core"
+[tasks.report]
+commands=[["sh","report.sh"]]
+[tasks.parent]
+scratch_runs=true
+commands=[["sh","-c","exec just chainman scratch-run --env GIVEN=given --output out report -- a 'b c'"]]
+[tasks.failing]
+scratch_runs=true
+commands=[["sh","-c","exec just chainman scratch-run --env EXIT_WITH=3 report"]]
+[tasks.recursive]
+scratch_runs=true
+commands=[["sh","-c","exec just chainman scratch-run parent"]]
+[tasks.unopted]
+commands=[["sh","-c","exec just chainman scratch-run report"]]
+""")
+        self.lifecycle_git("init", "-b", "main")
+        self.lifecycle_git("config", "user.name", "Fixture")
+        self.lifecycle_git("config", "user.email", "fixture@example.invalid")
+        self.lifecycle_git("config", "commit.gpgsign", "false")
+        self.lifecycle_git("config", "core.hooksPath", "/dev/null")
+        self.lifecycle_git("add", ".")
+        self.lifecycle_git("commit", "-qm", "Scratch fixture")
+        head = self.lifecycle_git("rev-parse", "HEAD")
+        (self.root / "state.txt").write_text("working\n")
+        (self.root / "ignored.txt").write_text("ignored\n")
+        if container:
+            # The fixture commit is intentionally unpublished. Nested entry in
+            # the container needs its Git objects inside the project mount. Keep
+            # this uncommitted: a --committed copy runs in its own container,
+            # which cannot see the original project.
+            nested_cache = self.root / ".cache/nested Git cache"
+            self.prepare_cache(dict(env, XDG_CACHE_HOME=str(nested_cache)))
+            config = self.root / "chainman.toml"
+            config.write_text(
+                config.read_text()
+                + "\n[environment.values]\nXDG_CACHE_HOME="
+                + json.dumps(str(nested_cache))
+                + "\n"
+            )
+
+        result = self.run_bootstrap("run", "parent", env=env, timeout=900)
+        self.assertEqual(result.stdout, "working|clean|given|1|a b c\n")
+        copy = Path((self.root / "out/copy").read_text().strip())
+        self.assertTrue(copy.is_relative_to(store))
+        self.assertFalse(copy.exists())
+        # The caller's repository and its uncommitted work are untouched.
+        self.assertEqual(self.lifecycle_git("rev-parse", "HEAD"), head)
+        self.assertEqual((self.root / "state.txt").read_text(), "working\n")
+
+        failed = self.run_bootstrap("run", "failing", env=env, check=False, timeout=900)
+        self.assertEqual(failed.returncode, 3, failed.stderr)
+        retained = re.search(
+            r"scratch copy retained at (.+) \(exit 3\);", failed.stderr
+        )
+        self.assertIsNotNone(retained, failed.stderr)
+        self.assertTrue(Path(retained.group(1)).is_dir())
+        status = json.loads(self.run_bootstrap("update-cache-status", env=env).stdout)
+        kinds = {entry["kind"] for entry in status["transactions"]}
+        self.assertEqual(kinds, {"scratch"})
+        self.run_bootstrap("update-cache-prune", "--all", env=env)
+        self.assertFalse(Path(retained.group(1)).exists())
+
+        committed = self.run_bootstrap(
+            "scratch-run", "--committed", "report", "--", "x", env=env, timeout=900
+        )
+        self.assertEqual(committed.stdout, "committed|clean|unset|1|x\n")
+
+        for task, message in (
+            ("unopted", "declare scratch_runs = true"),
+            ("recursive", "cannot start another scratch run"),
+        ):
+            with self.subTest(task=task):
+                refused = self.run_bootstrap(
+                    "run", task, env=env, check=False, timeout=900
+                )
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(message, refused.stderr)
+        self.run_bootstrap("update-cache-prune", "--all", env=env)
+        self.assertEqual(list(store.glob("scratch.*")), [])
+
+    def test_host_scratch_run_smoke(self):
+        self.scratch_run_smoke()
+
+    @unittest.skipUnless(
+        os.environ.get("CHAINMAN_TEST_CONTAINER"), "requires container engine"
+    )
+    def test_container_scratch_run_smoke(self):
+        self.scratch_run_smoke(container=True)
 
     def test_host_nested_readiness_smoke(self):
         self.nested_readiness_smoke()

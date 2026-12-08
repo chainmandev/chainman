@@ -576,7 +576,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         description=__doc__,
         epilog=(
             "Commands: exec [--profile NAME] -- COMMAND ..., shell [--profile NAME], "
-            "run TASK ..., preflight TASK ..., setup [GROUP ...], setup-status, config validate, explain TASK or --profile NAME, "
+            "run TASK ..., scratch-run [OPTIONS] TASK [-- ARGUMENTS], preflight TASK ..., setup [GROUP ...], setup-status, "
+            "config validate, explain TASK or --profile NAME, "
             "config show --json, explain TASK, version, doctor, "
             "attest create MANIFEST, attest verify MANIFEST --run ID, npm-publish MANIFEST --run ID, "
             "release-approval sign PLAN, release-approval verify [--signer FINGERPRINT]. "
@@ -622,6 +623,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "_update-export-stage",
             "_update-export-capture",
             "_update-export-finish",
+            "_scratch-prepare",
         }:
             if any(
                 importlib.util.find_spec(name) is None
@@ -659,6 +661,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             import update_staging
 
             return update_staging.run(root, args.action, args.arguments)
+        if args.action == "_scratch-prepare":
+            import scratch_run
+
+            return scratch_run.main(root, args.arguments)
         if args.action in {"candidate-check", "_candidate-check"}:
             import candidate_export
 
@@ -990,6 +996,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.action in {"deps-update", "chainman-update"}:
             raise ValueError(
                 "Start updates through just chainman on the host; direct Python entry cannot orchestrate candidate services"
+            )
+        elif args.action == "scratch-run":
+            raise ValueError(
+                "Start scratch runs through just chainman; direct Python entry cannot supervise the copy"
             )
         elif args.action == "deps-check":
             import dependency_api

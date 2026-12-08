@@ -23,6 +23,34 @@ def caller_lifetime() -> Iterator[int]:
         os.close(writer)
 
 
+def controller(directory: Path) -> Path:
+    """Realize this runtime's native controller, rooted under DIRECTORY."""
+    target = (
+        platform.system().lower()
+        + "-"
+        + {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}[platform.machine()]
+    )
+    package = tc.managed_run(
+        [
+            tc.nix_command(),
+            "--extra-experimental-features",
+            "nix-command flakes",
+            "build",
+            tc.nix_path_reference(chainman.RUNTIME / "nix", f"task-{target}"),
+            "--out-link",
+            str(directory / "runtime"),
+            "--print-out-paths",
+            "--no-write-lock-file",
+        ],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    ).stdout.strip()
+    if not package.startswith("/nix/store/") or "\n" in package:
+        raise ValueError("Invalid native task store output")
+    return Path(package) / "bin/chainman-control"
+
+
 @contextmanager
 def command(
     root: Path,
@@ -31,31 +59,8 @@ def command(
     *,
     env: Mapping[str, str] | None = None,
 ) -> Iterator[list[str]]:
-    target = (
-        platform.system().lower()
-        + "-"
-        + {"aarch64": "arm64", "arm64": "arm64", "x86_64": "amd64"}[platform.machine()]
-    )
     with tc.nix_temporary_directory("chainman-task-") as directory:
-        package = tc.managed_run(
-            [
-                tc.nix_command(),
-                "--extra-experimental-features",
-                "nix-command flakes",
-                "build",
-                tc.nix_path_reference(chainman.RUNTIME / "nix", f"task-{target}"),
-                "--out-link",
-                str(Path(directory) / "runtime"),
-                "--print-out-paths",
-                "--no-write-lock-file",
-            ],
-            check=True,
-            stdout=subprocess.PIPE,
-            text=True,
-        ).stdout.strip()
-        if not package.startswith("/nix/store/") or "\n" in package:
-            raise ValueError("Invalid native task store output")
-        executable = Path(package) / "bin/chainman-control"
+        executable = controller(Path(directory))
         path = Path(directory) / "commands.json"
         tc.atomic_json(
             path,

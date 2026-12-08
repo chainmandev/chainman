@@ -50,6 +50,12 @@ review candidate changes and preserve each project's acceptance criteria.
 - Host-Nix mode is now the default; it needs Nix 2.24 or newer and no container
   engine. To keep running in Docker or Podman, set `CHAINMAN_MODE=container-nix`.
   A missing Nix still fails with guidance and never switches modes.
+- `just chainman scratch-run TASK` runs a task against a disposable Git copy of
+  the project: HEAD plus tracked changes and untracked, non-ignored files, or
+  HEAD alone with `--committed`. The copy enters through its own pin and setup
+  with the environment recorded at entry. Tasks declare `scratch_runs = true`
+  to call it; copies share the update-candidate retention. See
+  [scratch copies](configuration.md#scratch-copies).
 - Service tasks no longer fail on unrelated services: only the requested closure
   needs its container engine and environment references. Unpreparable other
   services are left out of the shared controller templates.

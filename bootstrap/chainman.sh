@@ -132,7 +132,7 @@ if [ -n "${CHAINMAN_ACTIVE_PROFILE:-}" ] && [ -n "${CHAINMAN_ROOT:-}" ]; then
         exec "$script_dir/reenter.sh" "$root" --entry hooks config
     fi
     case "${1:-}" in
-        exec | shell | script | run | preflight)
+        exec | shell | script | run | preflight | scratch-run)
             exec "$script_dir/reenter.sh" "$root" --entry "$@"
             ;;
     esac
@@ -568,6 +568,91 @@ update_export_finish() {
         "$self" _update-export-finish "$update_output" "$update_export_code"
     exit "$update_export_code"
 }
+# Scratch copies live in transactions of the update store. The same native
+# supervisor creates, holds and collects them; export it as updates do.
+scratch_export() {
+    scratch_helper_directory=$(mktemp -d "${TMPDIR:-/tmp}/chainman-scratch-export.XXXXXXXX")
+    lifetime_directory=$scratch_helper_directory
+    case "$(uname -s):$(uname -m)" in
+        Linux:aarch64 | Linux:arm64) scratch_target=linux-arm64 ;;
+        Linux:x86_64) scratch_target=linux-amd64 ;;
+        Darwin:arm64) scratch_target=darwin-arm64 ;;
+        Darwin:x86_64) scratch_target=darwin-amd64 ;;
+        *) fail 'Unsupported native scratch platform.' ;;
+    esac
+    printf '%s\n%s\n' --mount "type=bind,src=$scratch_helper_directory,dst=$scratch_helper_directory" > "$scratch_helper_directory/mounts"
+    CHAINMAN_FORWARD_ENV='' CHAINMAN_CONTAINER_OPTIONS_FILE=$scratch_helper_directory/mounts \
+        lifetime_helper "$self" _consent-export "$scratch_helper_directory" "$scratch_target" >&2
+    CHAINMAN_SCRATCH_HELPER=$scratch_helper_directory/chainman-control
+    export CHAINMAN_SCRATCH_HELPER
+}
+scratch_cache() {
+    printf '%s\n' "${XDG_CACHE_HOME:-$HOME/.cache}/chainman/updates"
+}
+# A task that may start scratch runs holds one transaction for its lifetime.
+# The launcher re-enters under it; the entry records its environment there.
+scratch_hold() {
+    scratch_export
+    # The held task stays in this foreground group and receives a terminal
+    # interrupt itself, as it would without the hold. Do not add a TERM to it.
+    trap '' INT
+    lifetime_supervise "$CHAINMAN_SCRATCH_HELPER" update-cache scratch "$(scratch_cache)" "$self" "$@"
+    exit $?
+}
+scratch_record() {
+    scratch_control=$CHAINMAN_SCRATCH_TRANSACTION/control
+    single_line "$scratch_control"
+    case "$scratch_control" in /*) ;; *) fail 'Invalid scratch transaction.' ;; esac
+    [ -d "$scratch_control" ] && [ ! -L "$scratch_control" ] || fail 'Missing scratch transaction.'
+    [ ! -e "$scratch_control/entry-environment" ] || return 0
+    # The copy's child starts from this entry's environment, not from the
+    # task's. It can hold secrets; the supervisor deletes it when the run ends.
+    (
+        umask 077
+        env -0 > "$scratch_control/entry-environment.$$"
+        printf '%s\n' "$self" > "$scratch_control/entry-launcher"
+        mv -f -- "$scratch_control/entry-environment.$$" "$scratch_control/entry-environment"
+    )
+}
+scratch_dispatch() {
+    [ "$mode" != host ] || fail 'Scratch runs require host-nix or container-nix.'
+    [ "${CHAINMAN_BOOTSTRAP_CONTAINER:-0}" != 1 ] || fail 'Start scratch runs from the host or from inside a task.'
+    [ -z "${CHAINMAN_SCRATCH_ACTIVE:-}" ] || fail 'A scratch run cannot start another scratch run.'
+    scratch_export
+    lifetime_supervise "$CHAINMAN_SCRATCH_HELPER" update-cache scratch "$(scratch_cache)" "$self" _scratch-dispatch "$@"
+    exit $?
+}
+scratch_worker() {
+    umask 077
+    scratch_transaction=${CHAINMAN_SCRATCH_TRANSACTION:?Missing scratch supervisor}
+    scratch_record
+    printf '%s\n%s\n' --mount "type=bind,src=$scratch_transaction,dst=$scratch_transaction" > "$scratch_transaction/control/mounts"
+    if [ "$mode" = container-nix ]; then
+        select_container_engine || fail 'Container scratch runs require Docker or Podman.'
+        scratch_token=$("${CHAINMAN_SCRATCH_HELPER:?Missing scratch supervisor}" update-cache engine \
+            "$(scratch_cache)" "$scratch_transaction" "$container_program")
+        printf '%s\n%s\n' --label "dev.chainman.update=$scratch_token" >> "$scratch_transaction/control/mounts"
+    fi
+    CHAINMAN_FORWARD_ENV='' CHAINMAN_CONTAINER_OPTIONS_FILE=$scratch_transaction/control/mounts \
+        "$self" _scratch-prepare "$scratch_transaction" "$@" >&2
+    IFS= read -r scratch_run < "$scratch_transaction/control/run" || fail 'Scratch preparation did not record its run.'
+    single_line "$scratch_run"
+    case "$scratch_run" in "$scratch_transaction"/runs/run.*) ;; *) fail 'Invalid scratch run directory.' ;; esac
+    case "$scratch_run" in */../* | */./*) fail 'Invalid scratch run directory.' ;; esac
+    if [ "$mode" = container-nix ]; then
+        # The copy's own launcher reads these engine options for its containers.
+        printf '%s\n%s\n' --label "dev.chainman.update=$scratch_token" > "$scratch_run/child-options"
+        if [ -f "$scratch_run/output" ]; then
+            IFS= read -r scratch_output < "$scratch_run/output"
+            single_line "$scratch_output"
+            case "$scratch_output" in /*) ;; *) fail 'Invalid scratch output directory.' ;; esac
+            case "$scratch_output" in *,*) fail 'Scratch output paths cannot contain commas.' ;; esac
+            mkdir -p -- "$scratch_output"
+            printf '%s\n%s\n' --mount "type=bind,src=$scratch_output,dst=$scratch_output" >> "$scratch_run/child-options"
+        fi
+    fi
+    exec "$CHAINMAN_SCRATCH_HELPER" scratch-exec "$scratch_run"
+}
 update_candidate() (
     # A disposable checkout must not inherit Git routing, hooks or identity that
     # target the original. Values never become shell code.
@@ -694,6 +779,15 @@ case "$CHAINMAN_REQUEST_ACTION" in
         shift
         update_worker "$@"
         ;;
+    scratch-run)
+        shift
+        scratch_dispatch "$@"
+        ;;
+    _scratch-dispatch)
+        [ -n "${CHAINMAN_SCRATCH_TRANSACTION:-}" ] || fail 'Missing scratch supervisor.'
+        shift
+        scratch_worker "$@"
+        ;;
     update-cache-status | update-cache-prune)
         shift
         update_dispatch "$@"
@@ -754,6 +848,9 @@ if [ "$mode" = container-nix ] && [ "${CHAINMAN_BOOTSTRAP_CONTAINER:-0}" != 1 ] 
 fi
 
 if [ "$mode" = host-nix ] || [ "${CHAINMAN_BOOTSTRAP_CONTAINER:-0}" = 1 ]; then
+    if [ -n "${CHAINMAN_SCRATCH_TRANSACTION:-}" ] && [ -z "${CHAINMAN_ACTIVE_PROFILE:-}" ]; then
+        scratch_record
+    fi
     # Nix assigns TMPDIR on every shell entry. Keep the caller's selected base
     # across the bootstrap and later profile refreshes, within this mode only.
     if [ -n "${TMPDIR:-}" ]; then
@@ -871,14 +968,19 @@ if [ "$mode" = host-nix ] || [ "${CHAINMAN_BOOTSTRAP_CONTAINER:-0}" = 1 ]; then
     if [ "${CHAINMAN_BOOTSTRAP_CONTAINER:-0}" != 1 ]; then
         nix_eval schema > "$host_temporary/schema"
         if [ "$(cat "$host_temporary/schema")" = 3 ]; then
-            develop_runtime run python3 -B "$store/scripts/bootstrap_plan.py" "$root" route > "$host_temporary/route"
+            develop_runtime run python3 -B "$store/scripts/bootstrap_plan.py" "$root" entry > "$host_temporary/route"
         else
             nix_eval route > "$host_temporary/route"
         fi
-        route=$(cat "$host_temporary/route")
+        # nix eval --raw prints no final newline; read would fail under -e.
+        route=$(sed -n 1p "$host_temporary/route")
+        scratch_route=$(sed -n 2p "$host_temporary/route")
         rm -rf -- "$host_temporary"
         lifetime_directory=
         if [ "$route" = 1 ]; then control_dispatch "$@"; fi
+        if [ "$scratch_route" = 1 ] && [ -z "${CHAINMAN_SCRATCH_TRANSACTION:-}" ] && [ -z "${CHAINMAN_SCRATCH_ACTIVE:-}" ]; then
+            scratch_hold "$@"
+        fi
     fi
     rm -rf -- "$host_temporary"
     lifetime_directory=
@@ -1166,6 +1268,31 @@ if grep -q -- '^--controller$' "$temporary/options"; then
     lifetime_directory=
     control_dispatch "$@"
 fi
+scratch_mount=
+if grep -q -- '^--scratch-runs$' "$temporary/options"; then
+    # Setup in this container would otherwise run with the task's mounts.
+    if grep -q -- '^--transport-declaration$' "$temporary/options"; then
+        fail 'In container mode, a task that starts scratch runs cannot declare mounts, ports, host access or display; use host-nix.'
+    fi
+    if [ -z "${CHAINMAN_SCRATCH_TRANSACTION:-}" ] && [ -z "${CHAINMAN_SCRATCH_ACTIVE:-}" ]; then
+        rm -rf -- "$temporary"
+        lifetime_directory=
+        scratch_hold "$@"
+    fi
+    if [ -n "${CHAINMAN_SCRATCH_TRANSACTION:-}" ]; then
+        # Containers cannot gain mounts later. Mount the held transaction at its
+        # own path, labelled so collection sees this container as its user.
+        scratch_mount=$CHAINMAN_SCRATCH_TRANSACTION
+        single_line "$scratch_mount"
+        case "$scratch_mount" in /*) ;; *) fail 'Invalid scratch transaction.' ;; esac
+        case "$scratch_mount" in *,*) fail 'Scratch transaction paths cannot contain commas.' ;; esac
+        [ -d "$scratch_mount/control" ] && [ ! -L "$scratch_mount" ] || fail 'Missing scratch transaction.'
+        scratch_token=$("${CHAINMAN_SCRATCH_HELPER:?Missing scratch supervisor}" update-cache engine \
+            "$(scratch_cache)" "$scratch_mount" "$engine_executable")
+        printf '%s\n%s\n%s\n%s\n' --mount "type=bind,src=$scratch_mount,dst=$scratch_mount" \
+            --label "dev.chainman.update=$scratch_token" >> "$temporary/options"
+    fi
+fi
 
 # A selected name is passed to the engine without its value in the argument list.
 if [ -n "${CHAINMAN_CONTAINER_NETWORK:-}" ]; then
@@ -1233,7 +1360,7 @@ while IFS= read -r option; do
             prepare_profile=$value
             continue
             ;;
-        --display-check) continue ;;
+        --display-check | --scratch-runs) continue ;;
         --display)
             set -- --mount "type=bind,src=$x_socket,dst=$x_socket,readonly" \
                 --mount "type=bind,src=$temporary/x11/authority,dst=/chainman-x11-authority,readonly" "$@"
@@ -1464,7 +1591,7 @@ project_mount="type=bind,src=$root,dst=$root"
 if [ -n "$update_container_token" ]; then
     set -- --label "dev.chainman.update=$update_container_token" "$@"
 fi
-case "$CHAINMAN_REQUEST_ACTION" in _control-export | _hook-export | _hooks-config | _consent-export) project_mount=$project_mount,readonly ;; esac
+case "$CHAINMAN_REQUEST_ACTION" in _control-export | _hook-export | _hooks-config | _consent-export | _scratch-prepare) project_mount=$project_mount,readonly ;; esac
 set -- --rm --init --interactive --user "$container_uid:$container_gid" --label dev.chainman.store.schema=1 --security-opt no-new-privileges --cap-drop ALL \
     --mount "type=volume,src=$volume,dst=/nix" --mount "$project_mount" \
     --mount "type=volume,src=$downloads_volume,dst=/chainman-downloads" --env TOOLCHAIN_DOWNLOAD_CACHE=/chainman-downloads \
@@ -1474,12 +1601,13 @@ set -- --rm --init --interactive --user "$container_uid:$container_gid" --label 
     --env CHAINMAN_HOOK_REMOTE_NAME --env CHAINMAN_HOOK_REMOTE_URL \
     --env CHAINMAN_CONTROL_RECOVERY --env CHAINMAN_SETUP --env CHAINMAN_CONTAINER_PLATFORM --env CHAINMAN_CONTAINER_NETWORK_MODE --env CHAINMAN_NIX_VOLUME --env CHAINMAN_UPDATE_ACTIVE --env CHAINMAN_CONTEXT_TASK \
     --env CHAINMAN_WORKSPACE_TRANSACTION_ROOT --env CHAINMAN_SOURCE_REVISION --env CHAINMAN_HOST_PLATFORM \
-    --env CHAINMAN_RELEASE_SIGNER_FINGERPRINT \
+    --env CHAINMAN_RELEASE_SIGNER_FINGERPRINT --env CHAINMAN_SCRATCH_ACTIVE --env CHAINMAN_SCRATCH_OUTPUT \
     --env 'NIX_CONFIG=build-users-group =
 store = daemon
 auto-optimise-store = true' --env NIX_REMOTE=daemon \
     --env "CHAINMAN_PROJECT_ROOT=$root" --env TOOLCHAIN_CONTAINER=1 --env "GIT_CONFIG_COUNT=$count" \
     --env CI --env TERM "$@"
+if [ -n "$scratch_mount" ]; then set -- --env "CHAINMAN_SCRATCH_TRANSACTION=$scratch_mount" "$@"; fi
 if [ -t 0 ] && [ -t 1 ]; then set -- --tty "$@"; fi
 if [ "$engine" = podman ]; then set -- --userns=keep-id "$@"; fi
 if [ -n "${CHAINMAN_CONTAINER_OPTIONS_FILE:-}" ]; then

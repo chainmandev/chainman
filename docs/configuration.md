@@ -443,6 +443,49 @@ available CPU count and physical memory. These are concurrency hints rather than
 memory isolation. Workflows without a resource declaration perform no resource probe.
 Within a run, the budget is also capped by `CHAINMAN_JOBS_PER_LANE` (below).
 
+### Scratch copies
+
+A task can run another task against a disposable copy of the project, for example
+to verify exactly what would be committed, without build outputs or other ignored
+files from the working tree:
+
+```toml
+[tasks.verify]
+scratch_runs = true
+commands = [["sh", "-c", "exec just chainman scratch-run verify-in-place"]]
+```
+
+```sh
+just chainman scratch-run [--committed] [--env NAME[=VALUE]]... [--output DIR] [--keep] TASK [-- ARGUMENTS...]
+```
+
+The copy is a fresh Git repository with one commit: HEAD plus tracked changes and
+untracked files that Git does not ignore. `--committed` copies HEAD alone. The
+original repository is only read. TASK then runs in the copy as an ordinary entry:
+through the copy's own `chainman` recipe and pin, with its own setup (`CHAINMAN_SETUP=auto`),
+admission and ports. Its environment is the one recorded when the outer command
+started, not the calling task's, so the copy sees no profile `PATH`, active-shell
+markers or inherited leases. Chainman adds back the execution mode, the caller's
+job budget (`CHAINMAN_PARALLELISM`, `CHAINMAN_JOBS`, `CHAINMAN_LANES`,
+`CHAINMAN_JOBS_PER_LANE`) and each `--env` variable; `--env NAME` takes the
+caller's current value. `--output DIR` creates a directory outside the copy and
+passes it as `CHAINMAN_SCRATCH_OUTPUT`; it survives the copy.
+
+The command returns the task's exit status. A successful copy is removed unless
+`--keep` is given. A failed or interrupted copy is retained and its path printed;
+see [temporary transactions](runtime.md#scratch-copies) for retention. A scratch
+run cannot start another scratch run.
+
+Nested use requires `scratch_runs = true` on a task in the calling graph. In
+container mode, Chainman mounts the run's transaction into that task's container
+when it starts, and the copy runs inside the same container; containers cannot
+gain mounts later. There, `scratch_runs` tasks and the copied task must not
+declare mounts, ports, host access or display (setup would otherwise run with
+them), the copied task cannot own services, and the copy must pin the same
+Chainman revision. Use host-Nix mode, or start `scratch-run` from the host, for
+those cases. Tasks with services cannot declare `scratch_runs`, and the
+caller-maintained `host` mode does not support it.
+
 ### Run-wide parallelism
 
 Each top-level run (a recipe, `run`, `exec`, `shell`, `setup`, a service workflow

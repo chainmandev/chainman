@@ -173,6 +173,12 @@ def main(arguments: list[str]) -> int:
         validate(root, internal=True)
     else:
         validate(root)
+    if args[:1] == ["scratch-run"]:
+        import scratch_run
+
+        # The copy is a fresh entry; it takes neither this task's profile,
+        # transport nor service context.
+        return scratch_run.nested(root, args[1:])
     if args == ["hooks", "config"]:
         # This reads declarations only; it needs neither profile transport nor
         # setup admission, and cannot install or execute repository hooks.
@@ -252,7 +258,7 @@ def main(arguments: list[str]) -> int:
         return workflows.run(root, args[1], tail, service_context=borrowed)
     if args[:1] not in (["exec"], ["shell"], ["preflight"]):
         raise ValueError(
-            "Nested entry supports exec, shell, script, preflight and declared tasks"
+            "Nested entry supports exec, shell, script, preflight, scratch-run and declared tasks"
         )
     return chainman.main(["--root", str(root), *args])
 
