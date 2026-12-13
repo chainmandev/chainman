@@ -11,16 +11,43 @@ import subprocess
 from toolchain import ROOT, config, contained, module, operation, size
 from adapter_data import strings, table
 
-SDK_PATHS = {
-    "android": "usr/local/lib/android",
-    "dotnet": "usr/share/dotnet",
-    "haskell": "opt/ghc",
+# Every location the GitHub-hosted Linux image installs each SDK under. A final
+# component ending in "*" selects the entries with that prefix in one fixed
+# parent, for installations whose directory name carries a version. Nothing else
+# is a pattern, and a name is only ever removed when the project lists it.
+SDK_PATHS: dict[str, tuple[str, ...]] = {
+    "android": ("usr/local/lib/android",),
+    "chromium": ("usr/local/share/chromium",),
+    "codeql": ("opt/hostedtoolcache/CodeQL",),
+    "dotnet": ("usr/share/dotnet",),
+    "haskell": ("opt/ghc", "usr/local/.ghcup"),
+    "hosted-go": ("opt/hostedtoolcache/go",),
+    "hosted-pypy": ("opt/hostedtoolcache/PyPy",),
+    "hosted-ruby": ("opt/hostedtoolcache/Ruby",),
+    "julia": ("usr/local/julia*",),
+    "powershell": ("usr/local/share/powershell",),
+    "swift": ("usr/share/swift",),
 }
 
 
-def plan(
+def candidates(filesystem: Path, location: str) -> list[Path]:
+    parent, _, leaf = location.rpartition("/")
+    if not leaf.endswith("*"):
+        return [contained(filesystem, location)]
+    directory = contained(filesystem, parent)
+    if not directory.is_dir():
+        return []
+    return [
+        contained(filesystem, f"{parent}/{entry.name}")
+        for entry in sorted(directory.iterdir())
+        if entry.name.startswith(leaf[:-1])
+    ]
+
+
+def inventory(
     root: Path, filesystem: Path, env: dict[str, str], selected: list[str]
-) -> list[Path]:
+) -> dict[Path, int]:
+    """Validate the whole request and return each removable directory's size."""
     expected = {
         "CI": "true",
         "GITHUB_ACTIONS": "true",
@@ -36,12 +63,15 @@ def plan(
             "SDK cleanup requires an explicitly disposable GitHub-hosted Linux host"
         )
     cfg = config(root)
-    disposable = table(cfg.get("ci", {}), "CI settings").get("disposable_sdks", [])
-    if not isinstance(disposable, list) or any(
-        sdk not in SDK_PATHS for sdk in disposable
-    ):
+    disposable = strings(
+        table(cfg.get("ci", {}), "CI settings").get("disposable_sdks", []),
+        "Disposable SDKs",
+    )
+    unknown = sorted(set(disposable) - set(SDK_PATHS))
+    if unknown:
         raise ValueError(
-            "Unknown disposable SDK; configure only the declared SDK names"
+            f"Unknown disposable SDK {', '.join(unknown)}; "
+            f"ci.disposable_sdks accepts {', '.join(sorted(SDK_PATHS))}"
         )
     required: set[str] = set()
     for name in set(strings(cfg["modules"], "Modules") + selected):
@@ -49,17 +79,27 @@ def plan(
         required.update(strings(spec.get("native_sdks", []), "Module SDKs"))
         if spec["profile"] == "flutter":
             required.add("android")
-    paths = []
+    sizes: dict[Path, int] = {}
     for sdk in sorted(set(disposable) - required):
-        path = contained(filesystem, SDK_PATHS[sdk])
-        if path.exists():
-            if not path.is_dir():
-                raise ValueError("Declared disposable SDK must be a directory")
-            size(
-                path
-            )  # Validate every candidate, including nested escapes, before removal.
-            paths.append(path)
-    return paths
+        try:
+            for location in SDK_PATHS[sdk]:
+                for path in candidates(filesystem, location):
+                    if not path.exists():
+                        continue
+                    if not path.is_dir():
+                        raise ValueError("its declared path must be a directory")
+                    # Validate every candidate, including nested escapes,
+                    # before anything is removed.
+                    sizes[path] = size(path)
+        except ValueError as error:
+            raise ValueError(f"Refusing disposable SDK {sdk}: {error}") from None
+    return sizes
+
+
+def plan(
+    root: Path, filesystem: Path, env: dict[str, str], selected: list[str]
+) -> list[Path]:
+    return list(inventory(root, filesystem, env, selected))
 
 
 def remove(paths: list[Path], privileged: bool = False) -> list[str]:
@@ -99,10 +139,11 @@ def main() -> None:
     if platform.system() != "Linux" or (args.sudo and not args.apply):
         raise ValueError("SDK cleanup requires Linux; --sudo also requires --apply")
     with operation():
-        paths = plan(ROOT, Path("/"), dict(os.environ), args.module)
+        sizes = inventory(ROOT, Path("/"), dict(os.environ), args.module)
+        paths = list(sizes)
         report = {
             "planned": [str(p) for p in paths],
-            "apparent_bytes": sum(size(p) for p in paths),
+            "apparent_bytes": sum(sizes.values()),
             "applied": args.apply,
         }
         print(json.dumps(report), flush=True)

@@ -42,6 +42,7 @@ are errors, and included files participate in readiness and update protection.
 - [Legacy schema-1 compatibility](legacy-configuration.md)
 - [Named setup groups and tasks](#named-setup-groups-and-tasks)
 - [Services](#services), including readiness and lifecycle ownership
+- [Disposable runner SDKs](#disposable-runner-sdks) for hosted CI disk space
 - [Recipe bindings](recipes.md) and [dependency updates](updates.md), including
   [temporary security exceptions and automatic cleanup](updates.md#temporary-security-exceptions)
 
@@ -998,6 +999,40 @@ used by staged formatting; task bindings for full formatting are independent.
 `[hooks] enabled=true` opts into formatting-only pre-commit and outgoing-source
 pre-push checks through pinned lefthook. `hooks.config` optionally selects an
 upstream lefthook override file. See the complete [hook guide](hooks.md).
+
+## Disposable runner SDKs
+
+GitHub-hosted Linux runners ship several preinstalled SDKs that a project whose
+tools come from Nix never uses. `[ci] disposable_sdks` names the ones
+`just chainman ci-prune` may delete to make room for the project's shells:
+
+```toml
+[ci]
+disposable_sdks = ["android", "dotnet", "haskell", "codeql"]
+```
+
+The table is optional and empty by default; nothing is removed unless it is listed.
+It may live in the root file or in any included file. Only these names are accepted:
+
+| Name | Directories removed |
+|---|---|
+| `android` | `/usr/local/lib/android` |
+| `chromium` | `/usr/local/share/chromium` |
+| `codeql` | `/opt/hostedtoolcache/CodeQL` |
+| `dotnet` | `/usr/share/dotnet` |
+| `haskell` | `/opt/ghc`, `/usr/local/.ghcup` |
+| `hosted-go` | `/opt/hostedtoolcache/go` |
+| `hosted-pypy` | `/opt/hostedtoolcache/PyPy` |
+| `hosted-ruby` | `/opt/hostedtoolcache/Ruby` |
+| `julia` | directories named `/usr/local/julia*` |
+| `powershell` | `/usr/local/share/powershell` |
+| `swift` | `/usr/share/swift` |
+
+The `hosted-*` names are the runner's tool cache, which `setup-go`, `setup-python`
+and `setup-ruby` read before downloading. Remove such a name from the list before
+adding the matching action to a job that prunes. `android` is kept automatically
+when the project's default profile is `flutter`. Arbitrary paths, container images
+and other host cleanup are deliberately not configurable.
 
 ## Reusable pnpm setup
 
