@@ -1032,7 +1032,9 @@ The `hosted-*` names are the runner's tool cache, which `setup-go`, `setup-pytho
 and `setup-ruby` read before downloading. Remove such a name from the list before
 adding the matching action to a job that prunes. `android` is kept automatically
 when the project's default profile is `flutter`. Arbitrary paths, container images
-and other host cleanup are deliberately not configurable.
+and other host cleanup are deliberately not configurable. See
+[freeing hosted runner disk](runtime.md#freeing-hosted-runner-disk) for the command
+and its guards.
 
 ## Reusable pnpm setup
 

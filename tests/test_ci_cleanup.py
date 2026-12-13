@@ -1,5 +1,9 @@
 """Disposable hosted SDK pruning never becomes general host cleanup."""
 
+import contextlib
+import io
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -7,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import chainman
 import ci_cleanup
 
 LEGACY = ["android", "dotnet", "haskell"]
@@ -233,6 +238,19 @@ class ConsumerCleanupTests(HostedFilesystem):
             f"[ci]\ndisposable_sdks=[{names}]\n"
         )
 
+    def isolated(self, mode):
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("GIT_", "CHAINMAN_", "TOOLCHAIN_"))
+        }
+        env.update(
+            CHAINMAN_MODE=mode,
+            TOOLCHAIN_DOWNLOAD_CACHE=str(self.base / "downloads"),
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        return patch.dict(os.environ, env, clear=True)
+
     def test_included_ci_table_drives_the_default_project_module(self):
         self.configure(sorted(ci_cleanup.SDK_PATHS))
         self.assertEqual(self.planned(), self.expected(*ci_cleanup.SDK_PATHS))
@@ -256,6 +274,67 @@ class ConsumerCleanupTests(HostedFilesystem):
     def test_flutter_default_profile_keeps_the_android_sdk(self):
         self.configure(["android", "dotnet"], extra='default_profile="flutter"\n')
         self.assertEqual(self.planned(), self.expected("dotnet"))
+
+    def command(self, *arguments, hosted=True, mode="host-nix"):
+        """Run the public action against the fixture filesystem, never `/`."""
+        inventory = ci_cleanup.inventory
+
+        def fixture(root, filesystem, env, selected):
+            self.assertEqual(filesystem, Path("/"))
+            return inventory(root, self.fs, env, selected)
+
+        output = io.StringIO()
+        with (
+            self.isolated(mode),
+            patch.dict(os.environ, HOSTED if hosted else {}),
+            patch.object(ci_cleanup, "inventory", side_effect=fixture),
+            patch.object(ci_cleanup.platform, "system", return_value="Linux"),
+            patch.object(chainman, "execute") as execute,
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            result = chainman.main(["--root", str(self.root), "ci-prune", *arguments])
+        # No profile is entered: that would download a shell before freeing disk.
+        execute.assert_not_called()
+        return result, [json.loads(line) for line in output.getvalue().splitlines()]
+
+    def test_public_command_previews_then_removes_without_entering_a_profile(self):
+        self.configure(["dotnet", "haskell", "julia"])
+        expected = sorted(
+            str(self.fs / relative)
+            for relative in self.expected("dotnet", "haskell", "julia")
+        )
+        result, reports = self.command()
+        self.assertEqual(result, 0)
+        self.assertEqual(len(reports), 1)
+        self.assertEqual(sorted(reports[0]["planned"]), expected)
+        self.assertEqual(reports[0]["apparent_bytes"], 4 * len(b"disposable"))
+        self.assertFalse(reports[0]["applied"])
+        self.assertTrue(all(Path(path).is_dir() for path in expected))
+        result, reports = self.command("--apply")
+        self.assertEqual(result, 0)
+        self.assertTrue(reports[0]["applied"])
+        self.assertEqual(sorted(reports[1]["removed"]), expected)
+        self.assertFalse(any(Path(path).exists() for path in expected))
+        self.assertTrue((self.fs / installed("android")[0] / "sdk").is_file())
+        self.assertEqual(
+            self.command("--apply")[1],
+            [{"planned": [], "apparent_bytes": 0, "applied": True}, {"removed": []}],
+        )
+
+    def test_public_command_refuses_other_hosts_modes_and_flag_misuse(self):
+        self.configure(["dotnet"])
+        for arguments, options in (
+            (["--apply"], {"hosted": False}),
+            (["--apply"], {"mode": "container-nix"}),
+            (["--apply"], {"mode": "host"}),
+            (["--sudo"], {}),
+        ):
+            with self.subTest(arguments=arguments, options=options):
+                result, reports = self.command(*arguments, **options)
+                self.assertNotEqual(result, 0)
+                self.assertEqual(reports, [])
+        self.assertTrue((self.fs / installed("dotnet")[0] / "sdk").is_file())
 
 
 if __name__ == "__main__":

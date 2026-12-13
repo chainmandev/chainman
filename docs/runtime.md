@@ -351,6 +351,43 @@ when the task ends; it can contain credentials from your shell. Copies of
 successful runs are removed immediately; failed, interrupted and `--keep` copies
 remain until collection.
 
+### Freeing hosted runner disk
+
+A standard GitHub-hosted Linux runner can run out of disk while Nix builds large
+project shells. `ci-prune` deletes the preinstalled SDKs the project lists in
+[`[ci] disposable_sdks`](configuration.md#disposable-runner-sdks), and nothing else:
+
+```sh
+just chainman ci-prune                 # report what would be removed
+just chainman ci-prune --apply --sudo  # remove it
+```
+
+Run it after Nix and just are installed and before the first project setup or task,
+once in every job that needs the space:
+
+```yaml
+- name: Free runner disk
+  run: just chainman ci-prune --apply --sudo
+```
+
+The preview prints `planned` paths and their `apparent_bytes`; `--apply` then
+prints the `removed` paths. The runner's directories are owned by root, so removal
+there needs `--sudo`, which runs a noninteractive `sudo rm -rf` for each planned
+directory only.
+
+The command refuses to plan anything unless `CI=true`, `GITHUB_ACTIONS=true`,
+`RUNNER_ENVIRONMENT=github-hosted` and `RUNNER_OS=Linux` are all set, so it does
+nothing on a workstation or a self-hosted runner. It needs host-Nix mode: container
+mode cannot reach the runner's filesystem and is refused, as is caller-installed
+host mode. It runs in the launcher's own environment and enters no profile, so it
+downloads nothing before freeing space. A listed directory that is absent is skipped. A
+symlink at a listed directory or one of its parents, a link inside it that leaves
+it, or a non-directory at a listed path fails the whole command before anything is
+removed; the message names the SDK to take out of the list.
+
+Cleanup is never part of setup, verification or cache pruning. It does not remove
+container images; add an explicit workflow step if a measured need exists.
+
 ## Native SDKs and credentials
 
 Apple SDK workflows require an appropriate macOS host and Xcode/Command Line Tools;

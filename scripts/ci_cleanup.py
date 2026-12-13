@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
+import sys
 
 from toolchain import ROOT, config, contained, module, operation, size
 from adapter_data import strings, table
@@ -126,8 +127,8 @@ def remove(paths: list[Path], privileged: bool = False) -> list[str]:
     return removed
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(__doc__)
+def run(root: Path, arguments: list[str]) -> None:
+    parser = argparse.ArgumentParser("ci-prune", description=__doc__)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument(
         "--sudo",
@@ -135,11 +136,11 @@ def main() -> None:
         help="Explicit noninteractive privilege for the listed SDK paths",
     )
     parser.add_argument("--module", action="append", default=[])
-    args = parser.parse_args()
+    args = parser.parse_args(arguments)
     if platform.system() != "Linux" or (args.sudo and not args.apply):
         raise ValueError("SDK cleanup requires Linux; --sudo also requires --apply")
-    with operation():
-        sizes = inventory(ROOT, Path("/"), dict(os.environ), args.module)
+    with operation(root):
+        sizes = inventory(root, Path("/"), dict(os.environ), args.module)
         paths = list(sizes)
         report = {
             "planned": [str(p) for p in paths],
@@ -148,8 +149,8 @@ def main() -> None:
         }
         print(json.dumps(report), flush=True)
         if args.apply:
-            print(json.dumps({"removed": remove(paths, args.sudo)}))
+            print(json.dumps({"removed": remove(paths, args.sudo)}), flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    run(ROOT, sys.argv[1:])

@@ -56,6 +56,12 @@ review candidate changes and preserve each project's acceptance criteria.
   with the environment recorded at entry. Tasks declare `scratch_runs = true`
   to call it; copies share the update-candidate retention. See
   [scratch copies](configuration.md#scratch-copies).
+- `just chainman ci-prune --apply --sudo` frees disk on GitHub-hosted Linux runners
+  by deleting the preinstalled SDKs a project lists in `[ci] disposable_sdks`. The
+  list now also accepts `chromium`, `codeql`, `hosted-go`, `hosted-pypy`,
+  `hosted-ruby`, `julia`, `powershell` and `swift`, and `haskell` also removes
+  `/usr/local/.ghcup`. See
+  [freeing hosted runner disk](runtime.md#freeing-hosted-runner-disk).
 - Nested `just chainman` commands started through Node, pnpm or another wrapper
   that closes inherited descriptors no longer fail with "Bad file descriptor".
   They take their own storage leases, as they already did for operation leases.
