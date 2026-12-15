@@ -31,6 +31,7 @@ class Lane(TypedDict):
     reported_findings: NotRequired[list[Finding]]
     accepted: NotRequired[int]
     output: NotRequired[str]
+    exit_code: NotRequired[int]
     error: NotRequired[str]
 
 
@@ -458,8 +459,11 @@ def run_retained(root: Path, arguments: list[str], roots: Path) -> int:
                     directory=directory,
                     status="passed" if result.returncode == 0 else "failed",
                     output=result.stdout + result.stderr,
+                    exit_code=result.returncode,
                 )
-                if result.returncode:
+                # The Go text-mode runner reserves exit 3 for a completed
+                # assessment with findings. Keep the lane failed in that case.
+                if result.returncode and not (kind == "go" and result.returncode == 3):
                     lane["error"] = (
                         f"Native scanner exited with status {result.returncode}; "
                         "text output cannot establish whether assessment completed"

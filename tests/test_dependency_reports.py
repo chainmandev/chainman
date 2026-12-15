@@ -220,6 +220,42 @@ class ReportTests(unittest.TestCase):
                     self.assertEqual(report["complete"], scanner_status == 0)
                     self.assertEqual(report["lanes"][0]["output"], "scanner result")
 
+    def test_go_report_separates_completed_findings_from_execution_failure(self):
+        cfg = {
+            "updates": {
+                "adapters": {"go": {"adapter": "go", "profile": "host"}},
+                "steps": [{"resolve": "go"}],
+            }
+        }
+        for status in (0, 3, 1, 2, -9):
+            output = io.StringIO()
+            with (
+                self.subTest(status=status),
+                tempfile.TemporaryDirectory() as temporary,
+                patch.object(dependency_audit.tc, "config", return_value=cfg),
+                patch.object(dependency_audit.tc, "environment", return_value={}),
+                patch.object(
+                    dependency_audit,
+                    "tools_path",
+                    return_value=Path("/nix/store/fixture-audit/bin"),
+                ),
+                patch.object(
+                    dependency_audit.chainman,
+                    "execute",
+                    return_value=subprocess.CompletedProcess([], status, "text", ""),
+                ),
+                redirect_stdout(output),
+            ):
+                code = dependency_audit.run(Path(temporary).resolve(), [])
+                report = json.loads(output.getvalue())
+                lane = report["lanes"][0]
+                self.assertEqual(code, int(status != 0))
+                self.assertEqual(report["passed"], status == 0)
+                self.assertEqual(report["complete"], status in (0, 3))
+                self.assertEqual(lane["status"], "passed" if not status else "failed")
+                self.assertEqual(lane["exit_code"], status)
+                self.assertEqual("error" in lane, status not in (0, 3))
+
     def test_native_audit_tools_remain_rooted_through_scanner_execution(self):
         cfg = {
             "updates": {

@@ -71,6 +71,12 @@ implementations; project doctor and clean tasks supplement those defaults.
 | `clean` | Stop services, clean project artifacts and prune managed build contexts |
 | `cache-status` / `cache-prune` | Inspect or prune managed caches |
 
+Read `complete` and `passed` separately in the `deps-audit` report. A completed
+check can fail with findings. Native tool results include `exit_code`. The Go
+text runner reports findings with exit 3, which keeps the audit nonzero and
+marks the lane failed without a tool error. Other nonzero Go results leave the
+audit incomplete. A missing assessment or tool error never counts as a pass.
+
 Update options use `commit=auto|off`, `mode=apply|dry-run`, `targets=js,rust`,
 `policy=aggressive|compatible`, `js_policy=compatible`, and `message=TEXT`.
 Values remain arguments, never shell code. The defaults are apply and auto-commit.
