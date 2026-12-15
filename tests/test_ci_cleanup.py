@@ -242,7 +242,7 @@ class ConsumerCleanupTests(HostedFilesystem):
         env = {
             k: v
             for k, v in os.environ.items()
-            if not k.startswith(("GIT_", "CHAINMAN_", "TOOLCHAIN_"))
+            if k not in HOSTED and not k.startswith(("GIT_", "CHAINMAN_", "TOOLCHAIN_"))
         }
         env.update(
             CHAINMAN_MODE=mode,
@@ -322,6 +322,7 @@ class ConsumerCleanupTests(HostedFilesystem):
             [{"planned": [], "apparent_bytes": 0, "applied": True}, {"removed": []}],
         )
 
+    @patch.dict(os.environ, HOSTED)
     def test_public_command_refuses_other_hosts_modes_and_flag_misuse(self):
         self.configure(["dotnet"])
         for arguments, options in (
