@@ -380,10 +380,13 @@ The command refuses to plan anything unless `CI=true`, `GITHUB_ACTIONS=true`,
 nothing on a workstation or a self-hosted runner. It needs host-Nix mode: container
 mode cannot reach the runner's filesystem and is refused, as is caller-installed
 host mode. It runs in the launcher's own environment and enters no profile, so it
-downloads nothing before freeing space. A listed directory that is absent is skipped. A
-symlink at a listed directory or one of its parents, a link inside it that leaves
-it, or a non-directory at a listed path fails the whole command before anything is
-removed; the message names the SDK to take out of the list.
+downloads nothing before freeing space.
+
+Preview the full list on the target runner image before enabling removal.
+Absent directories are skipped. A link inside a tree that points outside it
+causes a warning on stderr and skips every directory of that SDK. Other SDKs
+remain eligible. An unreadable subtree, a symlink at a listed path or its
+parents, or a non-directory at a listed path fails the plan before removal.
 
 Cleanup is never part of setup, verification or cache pruning. It does not remove
 container images; add an explicit workflow step if a measured need exists.

@@ -91,12 +91,27 @@ class CleanupTests(HostedFilesystem):
             with self.assertRaisesRegex(ValueError, "disposable"):
                 ci_cleanup.plan(self.root, self.fs, self.env | {key: value}, [])
 
-    def test_symlink_escape_rejects_whole_plan(self):
+    def test_outward_link_skips_all_paths_of_only_that_sdk(self):
         target = self.fs / installed("haskell")[0] / "escape"
         target.symlink_to(self.root, target_is_directory=True)
-        with self.assertRaisesRegex(ValueError, "haskell.*escape"):
-            ci_cleanup.plan(self.root, self.fs, self.env, [])
-        self.assertTrue((self.fs / installed("android")[0]).is_dir())
+        with contextlib.redirect_stderr(io.StringIO()) as warnings:
+            self.assertEqual(self.planned(), self.expected("android", "dotnet"))
+        self.assertIn("Skipping haskell", warnings.getvalue())
+        self.assertTrue(target.is_symlink())
+
+    def test_unreadable_subdirectory_refuses_the_plan(self):
+        blocked = self.fs / installed("dotnet")[0] / "unreadable"
+        blocked.mkdir()
+        scandir = os.scandir
+
+        def guarded(path):
+            if path == str(blocked) or path == blocked:
+                raise PermissionError("unreadable directory")
+            return scandir(path)
+
+        with patch.object(os, "scandir", side_effect=guarded):
+            with self.assertRaisesRegex(ValueError, "dotnet.*unreadable"):
+                self.planned()
 
     def test_actual_deletion_failure_propagates(self):
         paths = ci_cleanup.plan(self.root, self.fs, self.env, [])

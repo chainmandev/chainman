@@ -9,7 +9,15 @@ import shutil
 import subprocess
 import sys
 
-from toolchain import ROOT, config, contained, module, operation, size
+from toolchain import (
+    ROOT,
+    ExternalInventoryLink,
+    config,
+    contained,
+    module,
+    operation,
+    size,
+)
 from adapter_data import strings, table
 
 # Every location the GitHub-hosted Linux image installs each SDK under. A final
@@ -82,6 +90,8 @@ def inventory(
             required.add("android")
     sizes: dict[Path, int] = {}
     for sdk in sorted(set(disposable) - required):
+        sdk_sizes: dict[Path, int] = {}
+        skip = False
         try:
             for location in SDK_PATHS[sdk]:
                 for path in candidates(filesystem, location):
@@ -89,11 +99,17 @@ def inventory(
                         continue
                     if not path.is_dir():
                         raise ValueError("its declared path must be a directory")
-                    # Validate every candidate, including nested escapes,
-                    # before anything is removed.
-                    sizes[path] = size(path)
-        except ValueError as error:
+                    try:
+                        sdk_sizes[path] = size(path, strict_walk=True)
+                    except ExternalInventoryLink:
+                        # Still check every remaining path and parent for links.
+                        skip = True
+        except (ValueError, OSError) as error:
             raise ValueError(f"Refusing disposable SDK {sdk}: {error}") from None
+        if skip:
+            print(f"Skipping {sdk}: link outside SDK directory", file=sys.stderr)
+        else:
+            sizes.update(sdk_sizes)
     return sizes
 
 
