@@ -108,7 +108,13 @@ Installation and removal share an administrative lock and preserve configuration
 and bridges on catchable failure. A competing operation asks you to retry.
 
 Linked worktrees, including those backed by a bare repository, keep separate
-hook settings. When first enabling Git's worktree configuration, installation
+hook settings. Run `just hooks install` in each new linked checkout before the
+first commit. Git may have copied the original worktree setting, and a relative
+`.git/chainman-hooks` path cannot run in a linked checkout. Installation can
+replace a copied setting when the original checkout still has matching ownership
+records, configuration and intact bridges. It leaves the source checkout alone.
+
+When first enabling Git's worktree configuration, installation
 moves shared `core.bare` and `core.worktree` values to the primary repository's
 worktree configuration before activation. Other checkouts keep their identity
 and hook settings. Configuration contention stops installation; a failed

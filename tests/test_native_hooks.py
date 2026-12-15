@@ -384,6 +384,37 @@ check=["true"]
             self.git("rev-parse", "--is-bare-repository").stdout, b"false\n"
         )
 
+    def test_install_repairs_only_a_copied_owned_worktree_setting(self):
+        self.hook("install")
+        primary = self.root
+        config = primary / ".git/config.worktree"
+        before = config.read_bytes()
+        linked = self.base / "linked project"
+        self.git("worktree", "add", "-qb", "fixture", str(linked))
+        self.root = linked
+        self.plan["root"] = str(linked)
+        self.save_plan()
+        # Reproduce newer Git's config copy also on older Git.
+        self.git("config", "--worktree", "core.hooksPath", ".git/chainman-hooks")
+        bridge = primary / ".git/chainman-hooks/pre-commit"
+        original = bridge.read_bytes()
+        bridge.write_bytes(b"changed")
+        self.assertNotEqual(self.hook("install", check=False).returncode, 0)
+        bridge.write_bytes(original)
+        self.assertFalse(json.loads(self.hook("status").stdout)["installed"])
+        self.hook("install")
+        self.assertTrue(json.loads(self.hook("status").stdout)["installed"])
+        target = Path(
+            self.git("rev-parse", "--absolute-git-dir").stdout.decode().strip()
+        )
+        self.assertEqual(
+            self.git("config", "--get", "core.hooksPath").stdout.decode().strip(),
+            str(target / "chainman-hooks"),
+        )
+        self.hook("uninstall")
+        self.assertEqual(config.read_bytes(), before)
+        self.assertEqual(bridge.read_bytes(), original)
+
     def test_amend_path_limited_preserves_other_staging(self):
         self.install_format_fixture()
         self.stage()

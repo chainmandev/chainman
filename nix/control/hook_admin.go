@@ -61,6 +61,51 @@ func (p HookPlan) hookStatus() (map[string]any, error) {
 	}
 	return map[string]any{"applicable": true, "installed": selected != "" && hookAbsolute(p.Root, selected) == target && intact, "path": target, "selected_path": selected}, nil
 }
+
+// Git can copy config.worktree when adding a linked checkout. A primary
+// checkout's relative .git path then points inside a file. A sibling's
+// absolute path still selects the sibling's bridges. Only adopt a direct
+// worktree setting whose source checkout still owns both unmodified bridges.
+func (p HookPlan) copiedHookSetting(target, selected string) bool {
+	common, err := p.query("rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil || filepath.Dir(target) == common {
+		return false
+	}
+	source := filepath.Join(common, "chainman-hooks")
+	if selected != filepath.Join(".git", "chainman-hooks") && selected != source {
+		parent := filepath.Dir(selected)
+		if filepath.Base(selected) != "chainman-hooks" || filepath.Dir(parent) != filepath.Join(common, "worktrees") || filepath.Clean(selected) != selected {
+			return false
+		}
+		source = selected
+	}
+	config := filepath.Join(filepath.Dir(target), "config.worktree")
+	origin, err := p.git(p.Root, "", nil, true, "config", "--null", "--show-origin", "--get", "core.hooksPath")
+	if err != nil || string(origin) != "file:"+config+"\x00"+selected+"\x00" {
+		return false
+	}
+	for _, file := range []string{config, filepath.Join(filepath.Dir(source), "config.worktree")} {
+		value, err := p.query("config", "--file", file, "--no-includes", "--get-all", "core.hooksPath")
+		if err != nil || value != selected {
+			return false
+		}
+	}
+	record, err := hookRead(filepath.Join(source, "ownership.json"))
+	var owner struct {
+		Setting string `json:"setting"`
+	}
+	if err != nil || !record.Exists || json.Unmarshal(record.Body, &owner) != nil || owner.Setting != selected {
+		return false
+	}
+	for _, event := range hookEvents {
+		f, err := hookRead(filepath.Join(source, event))
+		if err != nil || !f.Exists || f.Mode&0111 == 0 || !bytes.Equal(f.Body, hookBridge(event)) {
+			return false
+		}
+	}
+	return true
+}
+
 func (p HookPlan) hookCheck() error {
 	if !p.hookRepo() {
 		return nil
@@ -98,7 +143,7 @@ func (p HookPlan) hookCheck() error {
 			return e
 		}
 	}
-	if selected != "" && hookAbsolute(p.Root, selected) != target && !(intact && selected == ownership.Setting) {
+	if selected != "" && hookAbsolute(p.Root, selected) != target && !(intact && selected == ownership.Setting) && !p.copiedHookSetting(target, selected) {
 		message := fmt.Sprintf("Git hooks are configured to be managed at %q via core.hooksPath.", selected)
 		resolved := hookAbsolute(p.Root, selected)
 		if _, err := os.Stat(resolved); os.IsNotExist(err) {
