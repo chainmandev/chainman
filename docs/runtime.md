@@ -375,12 +375,13 @@ prints the `removed` paths. The runner's directories are owned by root, so remov
 there needs `--sudo`, which runs a noninteractive `sudo rm -rf` for each planned
 directory only.
 
-The command refuses to plan anything unless `CI=true`, `GITHUB_ACTIONS=true`,
-`RUNNER_ENVIRONMENT=github-hosted` and `RUNNER_OS=Linux` are all set, so it does
-nothing on a workstation or a self-hosted runner. It needs host-Nix mode: container
-mode cannot reach the runner's filesystem and is refused, as is caller-installed
-host mode. It runs in the launcher's own environment and enters no profile, so it
-downloads nothing before freeing space.
+The command exits with an error on workstations and self-hosted runners.
+It requires Linux, `CI=true`, `GITHUB_ACTIONS=true`,
+`RUNNER_ENVIRONMENT=github-hosted`, `RUNNER_OS=Linux` and
+`RUNNER_TOOL_CACHE=/opt/hostedtoolcache`. That cache must exist as a directory
+with no symlinks in its path. These checks help prevent accidental invocation.
+Container and caller-installed host modes are refused. In host-Nix mode the
+command runs in the launcher without downloading a profile first.
 
 Preview the full list on the target runner image before enabling removal.
 Absent directories are skipped. A link inside a tree that points outside it

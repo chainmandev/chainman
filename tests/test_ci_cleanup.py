@@ -20,6 +20,7 @@ HOSTED = dict(
     GITHUB_ACTIONS="true",
     RUNNER_ENVIRONMENT="github-hosted",
     RUNNER_OS="Linux",
+    RUNNER_TOOL_CACHE="/opt/hostedtoolcache",
 )
 
 
@@ -90,6 +91,12 @@ class CleanupTests(HostedFilesystem):
         ):
             with self.assertRaisesRegex(ValueError, "disposable"):
                 ci_cleanup.plan(self.root, self.fs, self.env | {key: value}, [])
+
+    def test_hosted_environment_requires_a_real_tool_cache(self):
+        cache = self.fs / "opt/hostedtoolcache"
+        cache.rename(self.fs / "opt/elsewhere")
+        with self.assertRaisesRegex(ValueError, "hosted runner tool cache"):
+            self.planned()
 
     def test_outward_link_skips_all_paths_of_only_that_sdk(self):
         target = self.fs / installed("haskell")[0] / "escape"
@@ -185,7 +192,7 @@ class CleanupTests(HostedFilesystem):
         cache = self.fs / "opt/hostedtoolcache"
         cache.rename(self.fs / "opt/elsewhere")
         cache.symlink_to(self.fs / "opt/elsewhere", target_is_directory=True)
-        with self.assertRaisesRegex(ValueError, "hosted-ruby.*symlink"):
+        with self.assertRaisesRegex(ValueError, "symlink.*hostedtoolcache"):
             ci_cleanup.plan(self.root, self.fs, self.env, [])
 
     def test_unknown_and_malformed_names_are_rejected_by_name(self):

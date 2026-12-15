@@ -62,6 +62,7 @@ def inventory(
         "GITHUB_ACTIONS": "true",
         "RUNNER_ENVIRONMENT": "github-hosted",
         "RUNNER_OS": "Linux",
+        "RUNNER_TOOL_CACHE": "/opt/hostedtoolcache",
     }
     if (
         any(env.get(key) != value for key, value in expected.items())
@@ -71,6 +72,8 @@ def inventory(
         raise ValueError(
             "SDK cleanup requires an explicitly disposable GitHub-hosted Linux host"
         )
+    if not contained(filesystem, "opt/hostedtoolcache").is_dir():
+        raise ValueError("SDK cleanup requires the hosted runner tool cache")
     cfg = config(root)
     disposable = strings(
         table(cfg.get("ci", {}), "CI settings").get("disposable_sdks", []),
