@@ -427,8 +427,6 @@ def audit(
         ):
             raise ValueError("Go identity violates a declared constraint")
 
-    for package, value, _, _ in observed:
-        check_policy(package, value)
     public_requirements = [
         item
         for body in after["members"].values()
@@ -438,6 +436,29 @@ def audit(
     for item in public_requirements:
         registry.go_path(item.path)
         check_policy(item.path, item.version)
+    # Go may need older module manifests for graph construction even when
+    # every declared requirement and downloaded source uses a newer version.
+    # Only retained, byte-identical metadata below all requirements qualifies.
+    requirements: dict[str, set[str]] = {}
+    for item in public_requirements:
+        requirements.setdefault(item.path, set()).add(item.version)
+    for identity in observed:
+        package, value, url, _ = identity
+        if (
+            identity not in added
+            and url.endswith(".mod")
+            and package in requirements
+            and all(
+                Version(value.removeprefix("v")) < Version(required.removeprefix("v"))
+                for required in requirements[package]
+            )
+        ):
+            if not registry.compatible(
+                "go", value, registry.constraint("go", policy, package)
+            ):
+                raise ValueError("Go identity violates a declared constraint")
+            continue
+        check_policy(package, value)
     public_packages = {identity[0] for identity in observed} | {
         item.path for item in public_requirements
     }

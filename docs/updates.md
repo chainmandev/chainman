@@ -482,7 +482,13 @@ The configured Go source adapter rejects retracted public requirements, includin
 unchanged direct and indirect requirements. Declared local modules are excluded.
 In this adapter, unchanged historical checksum entries alone do not trigger
 retraction or publication-age lookups; new checksum identities retain the full
-retraction, age and hash audit. The legacy generic lock audit remains stricter
+retraction, age and hash audit. The configured adapter also distinguishes
+retained graph metadata from source code when enforcing minimum versions.
+An unchanged `/go.mod` checksum for a version older than every declared
+requirement of that module may remain. Package constraints still apply. Every
+source archive, requirement, new checksum, changed digest and module with no
+declared requirement remains subject to the minimum version.
+The legacy generic lock audit remains stricter
 over existing checksum identities.
 
 For the ordinary Rust `cargo update` command, selected direct dependency fields

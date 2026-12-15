@@ -1468,6 +1468,59 @@ class GoTests(Fixture):
             ):
                 source_go.audit(self.root, self.spec, before, policy, NOW)
 
+    def test_go_retained_graph_metadata_is_distinct_from_selected_sources(self):
+        package = "example.test/library"
+        policy = {
+            "exceptions": [
+                {
+                    "package": "go:" + package,
+                    "version": "v1.2.0",
+                    "minimum_safe": "v1.2.0",
+                    "reason": "Required release",
+                    "advisory": "https://example.invalid/advisory",
+                    "expires": "2030-01-01T00:00:00Z",
+                }
+            ]
+        }
+        for kind in ("retained", "added", "changed", "zip", "required", "unselected"):
+            with self.subTest(kind=kind):
+                before = copy.deepcopy(self.before)
+                version = "v0.0.0-20200324143707-aaaaaaaaaaaa"
+                url = f"https://proxy.golang.org/{package}/@v/{version}"
+                digest = "h1:" + base64.b64encode(b"x" * 32).decode()
+                manifest = [package, version, url + ".mod", digest]
+                before["identities"] = [manifest]
+                if kind == "zip":
+                    before["identities"].append(
+                        [package, version, url + ".zip", digest]
+                    )
+                if kind == "required":
+                    before["members"]["module"]["Require"][0]["Version"] = version
+                if kind == "unselected":
+                    before["members"]["module"]["Require"] = []
+                after = copy.deepcopy(before)
+                if kind == "added":
+                    before["identities"] = []
+                if kind == "changed":
+                    before["identities"][0][3] = (
+                        "h1:" + base64.b64encode(b"y" * 32).decode()
+                    )
+                with (
+                    patch.object(source_go, "snapshot", return_value=after),
+                    patch.object(source_go, "query", return_value={}),
+                    patch.object(
+                        source_go,
+                        "go_candidates",
+                        return_value=[registry.Release("v1.2.0", OLD)],
+                    ),
+                    patch.object(source_go, "execute"),
+                ):
+                    if kind == "retained":
+                        source_go.audit(self.root, self.spec, before, policy, NOW)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "safe floor"):
+                            source_go.audit(self.root, self.spec, before, policy, NOW)
+
     def test_native_metadata_rejects_worktree_escape_and_remote_replacement(self):
         body = copy.deepcopy(self.module)
         body["Replace"] = [
