@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -46,11 +47,17 @@ def candidates(filesystem: Path, location: str) -> list[Path]:
     directory = contained(filesystem, parent)
     if not directory.is_dir():
         return []
-    return [
-        contained(filesystem, f"{parent}/{entry.name}")
-        for entry in sorted(directory.iterdir())
-        if entry.name.startswith(leaf[:-1])
-    ]
+    matches = []
+    prefix = leaf[:-1]
+    for entry in sorted(directory.iterdir()):
+        if not entry.name.startswith(prefix):
+            continue
+        path = contained(filesystem, f"{parent}/{entry.name}")
+        if not path.is_dir():
+            raise ValueError("its declared path must be a directory")
+        if re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)+", entry.name[len(prefix) :]):
+            matches.append(path)
+    return matches
 
 
 def inventory(

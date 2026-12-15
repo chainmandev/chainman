@@ -1024,7 +1024,7 @@ It may live in the root file or in any included file. Only these names are accep
 | `hosted-go` | `/opt/hostedtoolcache/go` |
 | `hosted-pypy` | `/opt/hostedtoolcache/PyPy` |
 | `hosted-ruby` | `/opt/hostedtoolcache/Ruby` |
-| `julia` | directories named `/usr/local/julia*` |
+| `julia` | versioned directories such as `/usr/local/julia1.11.4` or `/usr/local/julia-1.11.4` |
 | `powershell` | `/usr/local/share/powershell` |
 | `swift` | `/usr/share/swift` |
 
