@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping
 import re
 import subprocess
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -230,10 +231,22 @@ def probe(root: Path, spec: Mapping[str, object], tool: Mapping[str, object]) ->
             ad.strings(tool["command"], "SDK command"),
             cwd=Path(temporary),
             env=env,
+            check=False,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
+    if result.returncode:
+        # Never dump the captured SDK streams. Preserve just the first build
+        # log location from Nix, even when later derivations fail in turn.
+        hint = re.search(
+            r"^[ \t]*nix log (/nix/store/[0-9a-z]{32}-[A-Za-z0-9+._=-]{1,207}\.drv)[ \t]*$",
+            result.stderr,
+            re.MULTILINE,
+        )
+        if hint:
+            print(f"Chainman SDK probe build log: nix log {hint[1]}", file=sys.stderr)
+        result.check_returncode()
     matches = list(
         re.finditer(
             ad.text(tool["version_pattern"], "SDK version pattern"),

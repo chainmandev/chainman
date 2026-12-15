@@ -64,6 +64,11 @@ independent source pin when a tool should advance separately from Nixpkgs.
 Toolchain version reconciliation does not infer or remove arbitrary constraints
 in a flake.
 
+If a toolchain version probe fails while Nix builds the selected environment,
+look for the first `nix log /nix/store/…drv` hint. Run it on the build host to
+identify the failing dependency. The probe keeps the rest of the captured
+output private.
+
 For targeted Nix updates, explicitly group the adapters that must remain in sync.
 For example, a consumer with Nix-supplied pnpm and Flutter adapters can declare:
 

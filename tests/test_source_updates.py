@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1906,6 +1907,32 @@ class GoTests(Fixture):
             sources.snapshot(
                 self.root, {"adapter": "go", "directories": ["workspace/app"]}
             )
+
+
+class ToolchainProbeTests(Fixture):
+    def test_build_failure_preserves_only_one_nix_log_hint_and_original_exit(self):
+        tool = {"command": ["runtime", "--version"]}
+        path = "/nix/store/" + "b" * 32 + "-compiler-1.2.3.drv"
+        hint = "nix log " + path
+        for diagnostic, expected in [
+            (f"  {hint}\n  {hint}\n", f"Chainman SDK probe build log: {hint}\n"),
+            (f"{hint} extra\n", ""),
+            ("nix log /tmp/other.drv\n", ""),
+            ("unrelated error", ""),
+        ]:
+            result = subprocess.CompletedProcess(
+                tool["command"], 17, "private stdout", "private stderr\n" + diagnostic
+            )
+            with (
+                self.subTest(diagnostic=diagnostic),
+                patch.object(source_toolchain.chainman, "execute", return_value=result),
+                patch.object(source_toolchain.tc, "environment", return_value={}),
+                patch.object(sys, "stderr", new_callable=StringIO) as stream,
+            ):
+                with self.assertRaises(subprocess.CalledProcessError) as caught:
+                    source_toolchain.probe(self.root, {}, tool)
+                self.assertEqual(caught.exception.returncode, 17)
+                self.assertEqual(stream.getvalue(), expected)
 
 
 class ToolchainTests(Fixture):
