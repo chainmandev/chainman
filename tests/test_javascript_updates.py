@@ -1149,6 +1149,80 @@ class JavaScriptTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid NPM"):
             self.selected()
 
+    def test_absent_optional_peer_accepts_a_valid_registry_alias(self):
+        self.manifest("package.json", {"renderer": "1.0.0"})
+        self.release(
+            "renderer",
+            "1.0.0",
+            peers={
+                "@neutral/native": "npm:engine@>=7.1.0-dev.20261009.1 || >=7.1.0-beta <7.1.0-dev"
+            },
+            optional={"@neutral/native": {"optional": True}},
+        )
+        for manager in ("pnpm", "npm"):
+            with self.subTest(manager=manager):
+                self.spec["manager"] = manager
+                self.resolve(self.fake_npm if manager == "npm" else self.fake_pnpm)
+                before = js.snapshot(self.root, self.spec)
+                js.audit(self.root, self.spec, before, self.policy, self.now)
+        for invalid in ("npm:engine", "npm:engine@bad", "npm:engine@file:../other"):
+            with self.subTest(invalid=invalid):
+                self.release(
+                    "renderer",
+                    "1.0.0",
+                    peers={"native": invalid},
+                    optional={"native": {"optional": True}},
+                )
+                with self.assertRaises(ValueError):
+                    self.selected()
+
+    def test_peer_alias_uses_the_target_package_and_range(self):
+        self.manifest(
+            "package.json", {"renderer": "1.0.0", "native": "npm:@neutral/engine@1.0.0"}
+        )
+        self.release("renderer", "1.0.0", peers={"native": "npm:@neutral/engine@^ 1"})
+        self.release("@neutral/engine", "1.0.0")
+        self.release("@neutral/engine", "2.0.0")
+        self.assertEqual(self.selected()[1]["native"], "1.0.0")
+        self.manifest("package.json", {"renderer": "1.0.0"})
+        self.assertEqual(self.selected()[1]["renderer"], "1.0.0")
+        self.manifest("package.json", {"renderer": "1.0.0", "native": "1.0.0"})
+        self.release("native", "1.0.0")
+        with self.assertRaisesRegex(ValueError, "No eligible JavaScript"):
+            self.selected()
+
+    def test_locked_peer_alias_checks_both_identity_and_version(self):
+        def aliased_pnpm(*args, **kwargs):
+            result = self.fake_pnpm(*args, **kwargs)
+            path = kwargs["cwd"] / "pnpm-lock.yaml"
+            lock = js.document(path, path.read_text())[0]
+            lock["snapshots"]["renderer@1.0.0"]["dependencies"]["native"] = (
+                "engine@1.0.0"
+            )
+            path.write_text(json.dumps(lock))
+            return result
+
+        self.manifest(
+            "package.json", {"renderer": "1.0.0", "native": "npm:engine@1.0.0"}
+        )
+        self.release("engine", "1.0.0")
+        for manager in ("pnpm", "npm"):
+            with self.subTest(manager=manager):
+                self.spec["manager"] = manager
+                self.release("renderer", "1.0.0", peers={"native": "npm:engine@^1"})
+                self.resolve(self.fake_npm if manager == "npm" else aliased_pnpm)
+                before = js.snapshot(self.root, self.spec)
+                js.audit(self.root, self.spec, before, self.policy, self.now)
+                for invalid in ("npm:other@^1", "npm:engine@^2"):
+                    self.release(
+                        "renderer",
+                        "1.0.0",
+                        peers={"native": invalid},
+                        optional={"native": {"optional": True}},
+                    )
+                    with self.assertRaisesRegex(ValueError, "[Pp]eer"):
+                        js.audit(self.root, self.spec, before, self.policy, self.now)
+
     def test_malformed_latest_peer_metadata_retargets_to_a_valid_release(self):
         self.manifest("package.json", {"renderer": "1.0.0", "framework": "1.0.0"})
         self.release("framework", "1.0.0")

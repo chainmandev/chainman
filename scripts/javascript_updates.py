@@ -602,7 +602,7 @@ class Evidence:
                 name,
                 peer,
             ):
-                NpmSpec(value)
+                NpmSpec(peer_requirement(value)[1])
         return peers, inputs.peer_metadata(info.get("peerDependenciesMeta", {}))
 
 
@@ -612,6 +612,17 @@ def peer_range(value: object) -> str:
     if not isinstance(value, str):
         raise ValueError("Peer dependency requirements must be strings")
     return re.sub(r"(?<=[<>=~^])\s+(?=[v0-9xX*])", "", value)
+
+
+def peer_requirement(value: object) -> tuple[str | None, str]:
+    """Keep the peer's lookup key separate from an explicit registry target."""
+    requirement = peer_range(value)
+    if not requirement.startswith("npm:"):
+        return None, requirement
+    match = re.fullmatch(rf"npm:({NAME})@(.+)", requirement)
+    if not match:
+        raise ValueError("Malformed npm peer alias")
+    return match[1], match[2]
 
 
 def peer_ignored(
@@ -775,7 +786,9 @@ def selected_policy(
                 if peer in (pin.alias, pin.name) and not peer_ignored(
                     options, manifest, source.name, peer
                 ):
-                    ranges.append(bound)
+                    expected, requirement = peer_requirement(bound)
+                    if expected is None or (peer == pin.alias and expected == pin.name):
+                        ranges.append(requirement)
     return scoped_policy(evidence.policy, pin.name, ranges)
 
 
@@ -1072,7 +1085,7 @@ def solve(
                             options, manifest, pin.name, name
                         ):
                             try:
-                                incoming.append(NpmSpec(peer_range(bound)))
+                                incoming.append(NpmSpec(peer_requirement(bound)[1]))
                             except (TypeError, ValueError):
                                 pass
             # Conflicting current sources cannot be repaired by a target-only
@@ -1118,7 +1131,7 @@ def solve(
                             if bound is not None:
                                 try:
                                     if Version(selected[target]) not in NpmSpec(
-                                        peer_range(bound)
+                                        peer_requirement(bound)[1]
                                     ):
                                         continue
                                 except (TypeError, ValueError):
@@ -1172,22 +1185,24 @@ def solve(
                 for peer, requirement in peers.items():
                     if peer_ignored(options, manifest, pin.name, peer):
                         continue
+                    expected, requirement = peer_requirement(requirement)
                     if peer not in refs:
                         if (
                             peer_metadata.get(peer, {}).get("optional") is True
                             or peer in workspace.locals
                         ):
                             continue
-                        releases = evidence.get(peer)[0]
+                        provider = expected or peer
+                        releases = evidence.get(provider)[0]
                         eligible = registry.maturity(
-                            "npm", releases, evidence.policy, peer, evidence.now
+                            "npm", releases, evidence.policy, provider, evidence.now
                         ) + registry.active_exceptions(
-                            "npm", releases, evidence.policy, peer, evidence.now
+                            "npm", releases, evidence.policy, provider, evidence.now
                         )
                         eligible += [
                             r
                             for r in releases
-                            if ("npm", peer, r.version) in baseline_versions
+                            if ("npm", provider, r.version) in baseline_versions
                         ]
                         if not any(
                             Version(r.version) in NpmSpec(requirement) for r in eligible
@@ -1196,6 +1211,10 @@ def solve(
                             break
                         continue
                     target = refs[peer]
+                    if expected is not None and workspace.pins[target].name != expected:
+                        # Changing a version cannot repair an identity mismatch.
+                        conflict = (source,)
+                        break
                     if Version(selected[target]) not in NpmSpec(requirement):
                         conflict = source, target
                         witness = manifest, source, target, peer, requirement
@@ -1787,29 +1806,35 @@ def audit_peers(
                     workspace, evidence, (actual, version), children
                 )
             for peer, requirement in peers.items():
-                requirement = peer_range(requirement)
                 if peer_ignored(options, manifest, actual, peer):
                     continue
+                expected_name, requirement = peer_requirement(requirement)
                 target = children.get(peer)
                 if target is None:
                     # Workspace links may provide a local peer whose declared
                     # package version is the relevant compatibility contract.
                     local_manifest = workspace.locals.get(peer)
                     if peer in children and local_manifest:
+                        target_name = peer
                         target_version = workspace.documents[local_manifest][0].get(
                             "version"
                         )
-                    elif metadata.get(peer, {}).get("optional") is True:
+                    elif (
+                        peer not in children
+                        and metadata.get(peer, {}).get("optional") is True
+                    ):
                         continue
                     else:
                         raise ValueError(
                             f"Missing required peer {actual}>{peer} in {manifest}"
                         )
                 else:
+                    target_name = target[0]
                     target_version = target[1]
                     scopes.setdefault(target[:2], []).append(requirement)
                 if (
-                    not isinstance(target_version, str)
+                    (expected_name is not None and target_name != expected_name)
+                    or not isinstance(target_version, str)
                     or registry.lock_version("npm", target_version) is None
                     or Version(target_version) not in NpmSpec(requirement)
                 ):

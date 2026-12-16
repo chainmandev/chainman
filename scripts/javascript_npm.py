@@ -245,12 +245,18 @@ def audit(
             for peer, bound in peers.items():
                 if js.peer_ignored(options, manifest, actual, peer):
                     continue
+                expected, bound = js.peer_requirement(bound)
                 target = locate(packages, location, peer)
                 if target is None and metadata.get(peer, {}).get("optional") is True:
                     continue
-                if target is None or Version(
-                    packages[target]["version"]
-                ) not in NpmSpec(bound):
+                if (
+                    target is None
+                    or (
+                        expected is not None
+                        and name_at(target, packages[target]) != expected
+                    )
+                    or Version(packages[target]["version"]) not in NpmSpec(bound)
+                ):
                     raise ValueError(
                         f"Missing or incompatible npm peer {actual}>{peer} in {manifest}"
                     )

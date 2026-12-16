@@ -245,6 +245,21 @@ class NativeJavaScriptTests(unittest.TestCase):
                     {"4.2.1"},
                 )
 
+    def test_real_resolvers_accept_an_absent_optional_registry_alias(self):
+        release = self.metadata["neutral-leaf"]["versions"]["1.0.0"]
+        release["peerDependencies"] = {
+            "@neutral/native": "npm:engine@>=7.1.0-dev.20261009.1 || >=7.1.0-beta <7.1.0-dev"
+        }
+        release["peerDependenciesMeta"] = {"@neutral/native": {"optional": True}}
+        for manager in ("npm", "pnpm"):
+            with self.subTest(manager=manager):
+                self.configure(manager)
+                js.resolve(self.root, self.spec, self.policy, self.now)
+                self.assertEqual(
+                    {i[1] for i in js.snapshot(self.root, self.spec)["identities"]},
+                    {"neutral-parent", "neutral-leaf"},
+                )
+
     def test_real_resolvers_accept_a_registry_transitive_graph(self):
         for manager in ("npm", "pnpm"):
             with self.subTest(manager=manager):

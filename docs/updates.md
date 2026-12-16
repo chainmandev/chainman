@@ -643,7 +643,10 @@ Changed bytes at an unchanged Maven artifact identity are rejected even if the
 repository now advertises the changed checksum with an old publication date.
 
 JavaScript discovery includes workspaces, catalogs, aliases, scoped overrides and
-actual resolved peer relationships. Documented package/catalog/prefix constraints
+actual resolved peer relationships. Registry peer aliases such as
+`"native": "npm:@neutral/engine@^1"` look up the installed peer by its alias
+and require both the named package and the declared version range. An optional
+peer may be absent. A present peer must still match. Documented package/catalog/prefix constraints
 remain effective during bounded resolution retries. Version-scoped overrides retain
 their explicit compatibility ranges. Exact SDK-owned dependencies can be declared
 as `held_dependencies` with a manifest, package and reason; changed artifacts still
