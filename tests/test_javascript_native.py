@@ -260,6 +260,30 @@ class NativeJavaScriptTests(unittest.TestCase):
                     {"neutral-parent", "neutral-leaf"},
                 )
 
+    def test_real_pnpm_keeps_scoped_selection_when_restoring_caret(self):
+        self.add_release("neutral-parent", "1.1.0")
+        self.add_release("neutral-parent", "1.2.0")
+        self.configure("pnpm")
+        self.policy["javascript"] = {
+            "package_constraints": {
+                "package.json": {
+                    "neutral-parent": {
+                        "range": "<1.2.0",
+                        "reason": "Only the previous API is supported.",
+                    }
+                }
+            }
+        }
+        js.resolve(self.root, self.spec, self.policy, self.now)
+        self.assertEqual(
+            json.loads((self.root / "package.json").read_text())["dependencies"],
+            {"neutral-parent": "^1.1.0"},
+        )
+        self.assertEqual(
+            {(i[1], i[2]) for i in js.snapshot(self.root, self.spec)["identities"]},
+            {("neutral-parent", "1.1.0")},
+        )
+
     def test_real_resolvers_accept_a_registry_transitive_graph(self):
         for manager in ("npm", "pnpm"):
             with self.subTest(manager=manager):

@@ -511,12 +511,16 @@ class Workspace:
     ) -> dict[str, bytes]:
         # An empty selection serializes existing declarations without repinning.
         for pin, version in zip(self.pins, selected, strict=False):
+            # A simple caret or tilde can include releases outside the
+            # importer's compatibility policy. Resolve that choice exactly
+            # before pnpm restores the public specifier against the new lock.
+            scoped = self.manager == "pnpm" and bool(pin.users and pin.ranges)
             manifests.assign(
                 self.documents[pin.file][0],
                 pin.pointer,
                 (
                     pin.prefix + version
-                    if resolver_pins and pin.operator is None
+                    if resolver_pins and (pin.operator is None or scoped)
                     else pin.replacement(version)
                 ),
             )

@@ -717,6 +717,9 @@ checks any declared `packageManager` version. A mismatch fails before dependency
 files change. The resolver uses that binary directly without downloading or
 locking another package-manager environment.
 
+For a pnpm importer with a scoped compatibility bound, the temporary manifest
+pins the selected version even when its public declaration uses a caret or
+tilde. This keeps the initial install within the selected range.
 After exact resolution, pnpm normalizes the restored declarations before the
 candidate is frozen. Only importer/catalog specifiers and override metadata may
 change; every selected identity, artifact and dependency edge must stay unchanged.
