@@ -467,6 +467,9 @@ def reaudit(root: Path, at: str, args: list[str]) -> None:
     now = datetime.fromisoformat(at)
     with (
         updates.preview_git_environment(),
+        # As in resolve(), native adapter queries reuse the candidate's
+        # operation through the final exception retirement pass.
+        tc.operation(root),
         tempfile.TemporaryDirectory(prefix="chainman-reaudit-") as temporary,
     ):
         baseline = Path(temporary) / "original"

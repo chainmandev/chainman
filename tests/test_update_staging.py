@@ -680,6 +680,33 @@ expires="2026-12-01T00:00:00Z"
         with self.assertRaisesRegex(ValueError, "dependency policy"):
             subject.inspect(self.root, self.stage)
 
+    def test_resumed_retirement_can_run_native_metadata_queries(self):
+        import lock_adapters
+
+        self.prepare()
+        subject.resume(self.root, self.stage)
+        at = (self.stage / "control/at").read_text().strip()
+
+        def query(root, *_):
+            # Use the real internal entry used by Go version queries with a
+            # local JSON producer so this regression needs no registry.
+            self.assertEqual(root, self.candidate)
+            self.assertEqual(
+                lock_adapters.native(root, "host", ["printf", '{"ready":true}']),
+                {"ready": True},
+            )
+
+        with (
+            patch.object(dependency_api, "policy", return_value={"steps": [{}]}),
+            patch.object(dependency_api, "plan_steps", return_value=([], {}, {})),
+            patch.object(
+                subject.exception_retirement, "retire", side_effect=query
+            ) as retire,
+        ):
+            subject.reaudit(self.candidate, at, ["--skip-chainman"])
+            retire.assert_called_once()
+        self.assertEqual(updates.snapshot(self.root), self.before)
+
     def test_dependency_reaudit_uses_committed_blobs_after_edit_and_deletion(self):
         from datetime import datetime, timezone
         from types import SimpleNamespace

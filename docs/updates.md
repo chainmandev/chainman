@@ -45,6 +45,8 @@ while the candidate still matches its original contents. Selection is saved befo
 fetching, so an interrupted download also retries the same SHA. After preparation succeeds,
 resume retains that runtime, verifies its exact Git objects, and
 re-audits/reverifies the candidate without rerunning project resolution.
+The resumed evidence checks hold a candidate operation through exception
+retirement so nested package queries can use the selected toolchain.
 
 ## Which tools does an update own?
 
