@@ -161,11 +161,21 @@ class CleanupTests(HostedFilesystem):
         local = self.fs / "usr/local"
         (local / "julia1.10.9").mkdir()
         (local / "julia-1.12.0").mkdir()
-        for sibling in ("juli", "lib/julia1.0", "share/julia", "julia-tools", "julia1.2x"):
+        for sibling in (
+            "juli",
+            "lib/julia1.0",
+            "share/julia",
+            "julia-tools",
+            "julia1.2x",
+        ):
             (local / sibling).mkdir(parents=True, exist_ok=True)
         self.assertEqual(
             self.planned(),
-            {"usr/local/julia1.10.9", "usr/local/julia1.11.4", "usr/local/julia-1.12.0"},
+            {
+                "usr/local/julia1.10.9",
+                "usr/local/julia1.11.4",
+                "usr/local/julia-1.12.0",
+            },
         )
 
     def test_versioned_prefix_refuses_links_and_files(self):
