@@ -1201,7 +1201,9 @@ verify=[["python3", "verify.py"]]
             )
             pid = None
             try:
-                deadline = time.monotonic() + 120
+                # Resolve and prepare the candidate before measuring interruption.
+                # A busy Nix host can spend several minutes on this setup alone.
+                deadline = time.monotonic() + 360
                 markers = []
                 while command.poll() is None and time.monotonic() < deadline:
                     markers = list(
