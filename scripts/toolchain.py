@@ -1477,7 +1477,13 @@ def setup(
     atomic_json(stamp, {"fingerprint": expected})
 
 
-def size(path: Path, *, allow_external_links: bool = False) -> int:
+class ExternalInventoryLink(ValueError):
+    """A link inside an inventoried directory points outside it."""
+
+
+def size(
+    path: Path, *, allow_external_links: bool = False, strict_walk: bool = False
+) -> int:
     if path.is_symlink():
         raise ValueError("cache inventory refuses symlinks")
     if not path.exists():
@@ -1486,7 +1492,12 @@ def size(path: Path, *, allow_external_links: bool = False) -> int:
         return path.stat().st_size
     total = 0
     boundary = path.resolve()
-    for parent, dirs, files in os.walk(path, followlinks=False):
+
+    def walk_error(error: OSError) -> None:
+        if strict_walk:
+            raise error
+
+    for parent, dirs, files in os.walk(path, followlinks=False, onerror=walk_error):
         for name in dirs + files:
             item = Path(parent) / name
             if item.is_symlink() and not allow_external_links:
@@ -1495,7 +1506,9 @@ def size(path: Path, *, allow_external_links: bool = False) -> int:
                 except RuntimeError:
                     raise ValueError("cache inventory refuses symlink loops") from None
                 if not target.is_relative_to(boundary):
-                    raise ValueError("cache inventory refuses symlink escapes")
+                    raise ExternalInventoryLink(
+                        "cache inventory refuses symlink escapes"
+                    )
             if item.is_symlink() or not item.is_dir():
                 total += item.lstat().st_size
     return total

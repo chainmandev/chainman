@@ -1096,22 +1096,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                     root, all_outputs=args.action == "clean" or "--all" in rest
                 )
                 print(json.dumps({"removed": removed}))
-        elif args.action in {"ci-prune", "sdk-doctor"}:
-            if args.action == "sdk-doctor" and rest not in (["apple"], ["android"]):
+        elif args.action == "ci-prune":
+            # Stay in the launcher's environment: entering another profile would
+            # download a shell onto the disk this command exists to free.
+            import ci_cleanup
+
+            ci_cleanup.run(root, rest)
+        elif args.action == "sdk-doctor":
+            if rest not in (["apple"], ["android"]):
                 raise ValueError("sdk-doctor requires apple or android")
-            name = (
-                ("swift" if rest == ["apple"] else "flutter")
-                if args.action == "sdk-doctor"
-                else "core"
-            )
-            script = (
-                "native_sdks.py" if args.action == "sdk-doctor" else "ci_cleanup.py"
-            )
             with tc.operation(root):
                 return execute(
                     root,
-                    name,
-                    ["python3", str(RUNTIME / "scripts" / script), *rest],
+                    "swift" if rest == ["apple"] else "flutter",
+                    ["python3", str(RUNTIME / "scripts/native_sdks.py"), *rest],
                     env=tc.environment(root),
                     check=False,
                 ).returncode

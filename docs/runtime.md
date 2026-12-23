@@ -351,6 +351,47 @@ when the task ends; it can contain credentials from your shell. Copies of
 successful runs are removed immediately; failed, interrupted and `--keep` copies
 remain until collection.
 
+### Freeing hosted runner disk
+
+A standard GitHub-hosted Linux runner can run out of disk while Nix builds large
+project shells. `ci-prune` deletes the preinstalled SDKs the project lists in
+[`[ci] disposable_sdks`](configuration.md#disposable-runner-sdks), and nothing else:
+
+```sh
+just chainman ci-prune                 # report what would be removed
+just chainman ci-prune --apply --sudo  # remove it
+```
+
+Run it after Nix and just are installed and before the first project setup or task,
+once in every job that needs the space:
+
+```yaml
+- name: Free runner disk
+  run: just chainman ci-prune --apply --sudo
+```
+
+The preview prints `planned` paths and their `apparent_bytes`; `--apply` then
+prints the `removed` paths. The runner's directories are owned by root, so removal
+there needs `--sudo`, which runs a noninteractive `sudo rm -rf` for each planned
+directory only.
+
+The command exits with an error on workstations and self-hosted runners.
+It requires Linux, `CI=true`, `GITHUB_ACTIONS=true`,
+`RUNNER_ENVIRONMENT=github-hosted`, `RUNNER_OS=Linux` and
+`RUNNER_TOOL_CACHE=/opt/hostedtoolcache`. That cache must exist as a directory
+with no symlinks in its path. These checks help prevent accidental invocation.
+Container and caller-installed host modes are refused. In host-Nix mode the
+command runs in the launcher without downloading a profile first.
+
+Preview the full list on the target runner image before enabling removal.
+Absent directories are skipped. A link inside a tree that points outside it
+causes a warning on stderr and skips every directory of that SDK. Other SDKs
+remain eligible. An unreadable subtree, a symlink at a listed path or its
+parents, or a non-directory at a listed path fails the plan before removal.
+
+Cleanup is never part of setup, verification or cache pruning. It does not remove
+container images; add an explicit workflow step if a measured need exists.
+
 ## Native SDKs and credentials
 
 Apple SDK workflows require an appropriate macOS host and Xcode/Command Line Tools;
