@@ -41,7 +41,8 @@ while True:
         # Darwin returns EINTR after SIGTTOU stops a background ioctl.
         if error.args[0] != errno.EINTR:
             raise
-print('CHILD-PID:' + str(os.getpid()), flush=True)
+# Start our own line even if the shell just wrote a terminal mode sequence.
+print('\\nCHILD-PID:' + str(os.getpid()), flush=True)
 while True:
     assert not termios.tcgetattr(0)[3] & termios.ECHO
     print('CHILD-READY', flush=True)

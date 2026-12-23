@@ -22,6 +22,9 @@ class TerminalFixtureTests(unittest.TestCase):
 
         payload = "quote'\"; $(literal)\\\n" * 1024
         body = f"import sys; assert sys.argv[1] == {payload!r}\n" + TERMINAL_BODY
+        # Reproduce Bash disabling bracketed paste without a terminating newline,
+        # even on runners whose interactive shell omits this sequence.
+        body = "print('\\x1b[?2004l\\r', end='', flush=True)\n" + body
         scripts = Path(__file__).resolve().parents[1] / "scripts"
         child_argv = [sys.executable, "-c", body, payload]
         wrapper = (
