@@ -69,6 +69,8 @@ review candidate changes and preserve each project's acceptance criteria.
 - Project updates now use the discovered GitHub token and the Git protocol as
   documented; only queries did before. Annotated release tags resolve to their
   commit instead of failing.
+- Docker Hub image updates work again for repositories with more tags than it
+  lists without an account. They read the list from both ends and check its count.
 - Service tasks no longer fail on unrelated services: only the requested closure
   needs its container engine and environment references. Unpreparable other
   services are left out of the shared controller templates.

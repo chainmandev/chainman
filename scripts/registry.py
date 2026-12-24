@@ -1448,33 +1448,58 @@ def docker_releases(
     ):
         raise ValueError("Docker Hub requires an explicit namespace/repository")
     prefix = f"https://hub.docker.com/v2/repositories/{repository}/tags"
-    url = prefix + "?page_size=100"
-    result, visited = [], set()
+    tags: dict[str, tuple[object, object]] = {}
+    count, complete = _docker_tag_pages(prefix, "?page_size=100", tags)
+    if not complete:
+        # Docker Hub refuses anonymous pagination past an offset. Read from the
+        # other end as well; the advertised count proves nothing is missing.
+        reverse = "?page_size=100&ordering=-last_updated"
+        latest, _ = _docker_tag_pages(prefix, reverse, tags)
+        if count != latest or len(tags) != count:
+            raise ValueError(
+                "Docker Hub refused further anonymous pages; the tag inventory is incomplete"
+            )
+    # Legacy inventory can lack a digest. Keep the candidate visible to ranking
+    # so missing evidence cannot silently select an older tag.
+    return [
+        Release(
+            name,
+            timestamp(published),
+            "" if identity is None else digest(text(identity, "Docker Hub digest")),
+        )
+        for name, (published, identity) in tags.items()
+        if accepts_tag(name)
+    ]
+
+
+def _docker_tag_pages(
+    prefix: str, query: str, tags: dict[str, tuple[object, object]]
+) -> tuple[object, bool]:
+    """Add one ordered listing to `tags`; report its count and whether it ended."""
+    url, visited = prefix + query, set()
+    count: object = None
     for _ in range(100):
         if url in visited or not url.startswith((prefix + "?", prefix + "/?")):
             raise ValueError("Unexpected Docker Hub pagination target")
         visited.add(url)
-        body = data(url)
+        try:
+            body = data(url)
+        except RegistryHTTPError as error:
+            if error.status != 403 or len(visited) == 1:
+                raise
+            return count, False
         if not isinstance(body, dict) or not isinstance(body.get("results"), list):
             raise ValueError("Malformed Docker Hub tag inventory")
+        count = body.get("count")
         for entry in body["results"]:
             if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
                 raise ValueError("Malformed Docker Hub tag entry")
-            if not accepts_tag(entry["name"]):
-                continue
-            # Legacy inventory can lack a digest. Keep the candidate visible to
-            # ranking so missing evidence cannot silently select an older tag.
-            identity = entry.get("digest")
-            result.append(
-                Release(
-                    entry["name"],
-                    timestamp(entry.get("last_updated")),
-                    "" if identity is None else digest(identity),
-                )
-            )
+            found = entry.get("last_updated"), entry.get("digest")
+            if tags.setdefault(entry["name"], found) != found:
+                raise ValueError("A Docker Hub tag changed during discovery; try again")
         next_url = body.get("next")
         if next_url is None:
-            return result
+            return count, True
         if not isinstance(next_url, str) or not next_url:
             raise ValueError("Unexpected Docker Hub pagination target")
         url = next_url

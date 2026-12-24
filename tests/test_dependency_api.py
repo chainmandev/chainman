@@ -571,6 +571,43 @@ class QueryTests(unittest.TestCase):
             ):
                 registry.releases("docker", "sample/tool")
 
+    def test_docker_discovery_reads_both_ends_when_anonymous_pages_run_out(self):
+        prefix = "https://hub.docker.com/v2/repositories/sample/tool/tags"
+        digest = "sha256:" + "a" * 64
+
+        def pages(names, count):
+            tags = [
+                {"name": n, "last_updated": NOW.isoformat(), "digest": digest}
+                for n in names
+            ]
+            following = prefix + "?page=2&page_size=100"
+
+            def read(url):
+                if url == prefix + "?page_size=100":
+                    return {"results": tags[:2], "next": following, "count": count}
+                if url == prefix + "?page_size=100&ordering=-last_updated":
+                    return {
+                        "results": tags[:0:-1],
+                        "next": following + "&ordering=-last_updated",
+                        "count": count,
+                    }
+                raise registry.RegistryHTTPError(403, "hub.docker.com")
+
+            return patch.object(registry, "data", side_effect=read)
+
+        names = ["3.0.0", "2.0.0", "latest", "1.0.0"]
+        with pages(names, 4):
+            found = registry.releases("docker", "sample/tool")
+        self.assertEqual({r.version for r in found}, {"1.0.0", "2.0.0", "3.0.0"})
+        with pages(names, 5), self.assertRaisesRegex(ValueError, "incomplete"):
+            registry.releases("docker", "sample/tool")
+        refused = registry.RegistryHTTPError(403, "hub.docker.com")
+        with (
+            patch.object(registry, "data", side_effect=refused),
+            self.assertRaises(registry.RegistryHTTPError),
+        ):
+            registry.releases("docker", "sample/tool")
+
     def test_schema_and_path_validation_precede_work(self):
         for request in (
             {},
