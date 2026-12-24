@@ -110,7 +110,20 @@ def permitted(
         if remaining:
             return False
         parent[path[-1]] = entries
+    if original.prefix:
+        # An image update rewrites its service declaration. The declared outputs
+        # decide which files may change; workflow and policy stay exact.
+        without_images(old)
+        without_images(new)
     return old == new
+
+
+def without_images(configuration: dict[str, object]) -> None:
+    services = configuration.get("services")
+    for service in services.values() if isinstance(services, dict) else ():
+        container = service.get("container") if isinstance(service, dict) else None
+        if isinstance(container, dict) and isinstance(container.get("image"), str):
+            container["image"] = ""
 
 
 def check_policy_changes(

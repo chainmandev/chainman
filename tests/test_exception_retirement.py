@@ -394,6 +394,31 @@ expires = "2026-09-16T00:00:00Z"
             self.retire()
         self.assertEqual(self.policy_path.read_bytes(), edited)
 
+    def test_configuration_modules_admit_only_new_service_images(self):
+        body = (
+            '[services.db]\nscope = "repository"\n'
+            '[services.db.container]\nimage = "db:1@sha256:aa"\nuser = "1:1"\n'
+            '[tasks.check]\ncommands = [["check"]]\n'
+        )
+        module = subject.Document("chainman/data.toml", body.encode(), ("updates",))
+        for old, new, expected in (
+            ("db:1@sha256:aa", "db:2@sha256:bb", True),
+            ('user = "1:1"', 'user = "0:0"', False),
+            ('["check"]', '["true"]', False),
+            ('image = "db:1@sha256:aa"\n', "", False),
+            ("[tasks.check]", "[updates]\nminimum_age_days = 0\n[tasks.check]", False),
+        ):
+            with self.subTest(new=new):
+                changed = body.replace(old, new)
+                self.assertNotEqual(changed, body)
+                self.assertEqual(
+                    subject.permitted(module, changed.encode(), {}), expected
+                )
+        policy = subject.Document("dependencies.toml", body.encode(), ())
+        self.assertFalse(
+            subject.permitted(policy, body.replace("db:1", "db:2").encode(), {})
+        )
+
     def test_resume_rechecks_original_floor_after_cleanup(self):
         self.retire()
         pruned = self.policy_path.read_bytes()

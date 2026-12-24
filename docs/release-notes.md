@@ -71,6 +71,8 @@ review candidate changes and preserve each project's acceptance criteria.
   commit instead of failing.
 - Docker Hub image updates work again for repositories with more tags than it
   lists without an account. They read the list from both ends and check its count.
+- An update may write new service images into an included configuration file while
+  security exceptions exist. All other workflow and policy settings stay fixed.
 - Service tasks no longer fail on unrelated services: only the requested closure
   needs its container engine and environment references. Unpreparable other
   services are left out of the shared controller templates.
