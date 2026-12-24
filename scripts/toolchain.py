@@ -756,9 +756,20 @@ def managed_options[Options: ProcessOptions](kwargs: Options) -> Options:
     update_fds: tuple[int, ...] = ()
     if update_value := os.environ.get("CHAINMAN_UPDATE_LEASE_FD"):
         update_fd = int(update_value)
-        if update_fd < 3 or not stat.S_ISREG(os.fstat(update_fd).st_mode):
+        if update_fd < 3:
             raise ValueError("Invalid update lifetime lease")
-        update_fds = (update_fd,)
+        try:
+            regular = stat.S_ISREG(os.fstat(update_fd).st_mode)
+        except OSError as error:
+            if error.errno != errno.EBADF:
+                raise
+            # Subprocess wrappers can retain the environment while closing FDs.
+            # The update process holds its own lease until its steps finish.
+            os.environ.pop("CHAINMAN_UPDATE_LEASE_FD", None)
+        else:
+            if not regular:
+                raise ValueError("Invalid update lifetime lease")
+            update_fds = (update_fd,)
     import storage
 
     _, storage_fds = storage.inherited()

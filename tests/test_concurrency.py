@@ -212,6 +212,26 @@ class ConcurrencyTests(unittest.TestCase):
             with tc.operation(self.root):
                 pass
 
+    def test_descriptor_closing_wrapper_drops_the_update_lease(self):
+        # An update step may query versions through a wrapper such as Node.
+        with patch.dict(os.environ, CHAINMAN_UPDATE_LEASE_FD="999999"):
+            self.assertNotIn(999999, tc.managed_options({})["pass_fds"])
+            self.assertNotIn("CHAINMAN_UPDATE_LEASE_FD", os.environ)
+        with (self.root / "update.lease").open("w") as lease:
+            descriptor = lease.fileno()
+            with patch.dict(os.environ, CHAINMAN_UPDATE_LEASE_FD=str(descriptor)):
+                self.assertIn(descriptor, tc.managed_options({})["pass_fds"])
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, reader)
+        self.addCleanup(os.close, writer)
+        for invalid in ("2", str(reader)):
+            with (
+                self.subTest(descriptor=invalid),
+                patch.dict(os.environ, CHAINMAN_UPDATE_LEASE_FD=invalid),
+                self.assertRaisesRegex(ValueError, "update lifetime lease"),
+            ):
+                tc.managed_options({})
+
     def test_descriptor_closing_wrapper_readmits_shared_commands_independently(self):
         with tc.operation(self.root, exclusive=False):
             work = self.root / ".cache/toolchain/work/held"

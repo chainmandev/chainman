@@ -450,8 +450,50 @@ class GitTagTests(unittest.TestCase):
         self.assertIn("ls-remote", args)
         self.assertIn("credential.helper=", args)
         self.assertEqual(
-            args[-2:], ("https://github.com/example/demo.git", "refs/tags/v1.0.0")
+            args[-3:],
+            (
+                "https://github.com/example/demo.git",
+                "refs/tags/v1.0.0",
+                "refs/tags/v1.0.0^{}",
+            ),
         )
+
+    def test_real_git_lists_the_commit_behind_an_annotated_tag(self):
+        source = self.home / "source"
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+                + ["-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false"]
+                + ["-C", str(source), *args],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+
+        source.mkdir()
+        git("init", "-q")
+        git("commit", "-q", "--allow-empty", "-m", "initial")
+        git("tag", "light")
+        git("tag", "-a", "annotated", "-m", "release")
+        real = self.git_runtime.git
+
+        def local(*args, input=None):
+            url = "https://github.com/example/demo.git"
+            args = [str(source) if value == url else value for value in args]
+            if "ls-remote" not in args:
+                return real(*args, input=input)
+            return subprocess.run(
+                ["git", *args[1:]], check=True, capture_output=True
+            ).stdout
+
+        with patch.object(self.git_runtime, "git", side_effect=local):
+            for tag in ("light", "annotated"):
+                with self.subTest(tag=tag):
+                    self.assertEqual(
+                        self.registry.git_tag_target("example/demo", tag),
+                        git("rev-parse", "HEAD"),
+                    )
 
     def test_lightweight_tags_use_the_direct_object(self):
         _, patched = self.listing(f"{COMMIT}\trefs/tags/1.2.3\n")

@@ -731,7 +731,9 @@ def git_tag_target(repository: str, tag: str) -> str | None:
                 "credential.helper=",
                 "ls-remote",
                 f"https://github.com/{repository}.git",
+                # A full ref name matches only itself: ask for the peeled entry too.
                 f"refs/tags/{tag}",
+                f"refs/tags/{tag}^{{}}",
             ).decode("utf-8")
     except (OSError, ValueError, UnicodeError, subprocess.SubprocessError):
         return None
