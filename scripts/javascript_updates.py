@@ -1060,6 +1060,7 @@ def solve(
     initial = initial or tuple(pin.candidates[0] for pin in workspace.pins)
     visited: set[tuple[str, ...]] = set()
     metadata_error: str | None = None
+    blocked: str | None = None
     # A baseline is fixed for this solve. Index availability once; the final
     # artifact audit separately binds every selected URL and digest.
     baseline_versions = {identity[:3] for identity in evidence.baseline}
@@ -1212,6 +1213,10 @@ def solve(
                             Version(r.version) in NpmSpec(requirement) for r in eligible
                         ):
                             conflict = (source,)
+                            blocked = (
+                                f"{manifest}: {pin.name}@{selected[source]} needs "
+                                f"{peer} {requirement}, and no release is eligible"
+                            )
                             break
                         continue
                     target = refs[peer]
@@ -1222,6 +1227,10 @@ def solve(
                     if Version(selected[target]) not in NpmSpec(requirement):
                         conflict = source, target
                         witness = manifest, source, target, peer, requirement
+                        blocked = (
+                            f"{manifest}: {pin.name}@{selected[source]} needs "
+                            f"{peer} {requirement}, not {selected[target]}"
+                        )
                         break
                 if conflict:
                     break
@@ -1258,6 +1267,7 @@ def solve(
     raise ValueError(
         "No eligible JavaScript versions satisfy the scoped peer constraints"
         + (f": {metadata_error}" if metadata_error else "")
+        + (f" (last conflict in {blocked})" if blocked else "")
     )
 
 

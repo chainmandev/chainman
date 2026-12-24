@@ -1504,7 +1504,10 @@ class JavaScriptTests(unittest.TestCase):
         self.manifest("package.json", {"renderer": "1.0.0", "framework": "1.0.0"})
         self.release("renderer", "1.0.0", peers={"framework": "^2"})
         self.release("framework", "1.0.0")
-        with self.assertRaisesRegex(ValueError, "scoped peer"):
+        with self.assertRaisesRegex(
+            ValueError,
+            r"scoped peer.*package\.json: renderer@1\.0\.0 needs framework \^2, not 1\.0\.0",
+        ):
             self.selected()
         self.release("renderer", "2.0.0", peers={"framework": "^3"})
         self.release("framework", "2.0.0")
