@@ -324,6 +324,12 @@ def credential_environment() -> dict[str, str]:
             "DEBUG",
         }
     }
+    # Updates blank Git's configuration for the candidate they edit. Credential
+    # helpers are declared there, and this lookup touches no repository.
+    for key in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"):
+        if env.get(key) == os.devnull:
+            del env[key]
+            env.pop("GIT_CONFIG_NOSYSTEM", None)
     env.update(
         GIT_TERMINAL_PROMPT="0",
         GCM_INTERACTIVE="never",

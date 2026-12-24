@@ -15,6 +15,7 @@ from urllib.parse import quote
 import adapter_data as ad
 import chainman
 import git_runtime
+import registry
 import toolchain as tc
 import updates
 from transaction_state import Options
@@ -262,6 +263,15 @@ def perform(
 
 
 def resolve_current(
+    root: Path, policy: Mapping[str, object], now: datetime, extra: list[str]
+) -> None:
+    # Resolution can make many API requests; the session stops before the first
+    # one when the quota is already exhausted.
+    with registry.github_session(preflight=True):
+        resolve_selected(root, policy, now, extra)
+
+
+def resolve_selected(
     root: Path, policy: Mapping[str, object], now: datetime, extra: list[str]
 ) -> None:
     import dependency_api

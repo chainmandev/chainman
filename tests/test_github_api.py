@@ -22,6 +22,9 @@ COMMIT = "a" * 40
 TAG_OBJECT = "b" * 40
 
 
+HOST_PATH = os.environ["PATH"]
+
+
 def fresh_registry():
     """A separately loaded module represents a new command with clean state."""
     spec = importlib.util.spec_from_file_location(
@@ -111,6 +114,48 @@ class CredentialDiscoveryTests(unittest.TestCase):
         self.assertIn("core.askPass=", git_argv)
         self.assertEqual(git_kwargs["input"], b"protocol=https\nhost=github.com\n\n")
         self.assertEqual(self.calls[0][1]["input"], b"")
+
+    def test_blank_update_configuration_does_not_hide_a_git_credential_helper(self):
+        import updates
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (home / ".gitconfig").write_text(
+            '[credential]\n\thelper = "!f() { echo username=u; echo password=git_value; }; f"\n'
+        )
+        os.environ.update(
+            HOME=str(home), GH_CONFIG_DIR=str(home / "gh"), PATH=HOST_PATH
+        )
+        with updates.preview_git_environment():
+            self.assertEqual(os.environ["GIT_CONFIG_GLOBAL"], os.devnull)
+            self.assertEqual(self.registry.discover_github_token(), "git_value")
+            self.assertEqual(os.environ["GIT_CONFIG_GLOBAL"], os.devnull)
+        # A configuration the caller selected itself still applies.
+        chosen = home / "chosen"
+        chosen.write_text("[credential]\n\thelper =\n")
+        with patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(chosen)):
+            self.assertEqual(self.registry.discover_github_token(), "")
+
+    def test_project_updates_resolve_inside_a_session(self):
+        import chainman_updates
+
+        registry = chainman_updates.registry
+        seen = []
+        settings = registry._github_settings
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(
+                chainman_updates,
+                "resolve_selected",
+                side_effect=lambda *_: seen.append(
+                    (settings.discover, settings.git_refs, settings.preflight)
+                ),
+            ),
+        ):
+            chainman_updates.resolve_current(
+                Path(root), {}, datetime.now(timezone.utc), []
+            )
+        self.assertEqual(seen, [(True, True, True)])
+        self.assertFalse(settings.discover)
 
     def test_failures_timeouts_and_malformed_values_are_anonymous(self):
         self.enterContext(self.registry.github_session(cache_home=Path("/nonexistent")))
